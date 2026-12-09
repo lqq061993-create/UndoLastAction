@@ -48,7 +48,17 @@ namespace UndoLastAction
         private readonly List<Entity> m_AwaitingDeletion = new List<Entity>();
         private const int BarrierTimeoutFrames = 120;
         private int m_ActiveDeletedSubTotal;
+        private int m_ActiveRouteIndex;
+        private int m_ActiveRouteNextFrame;
+        private bool m_TempApplyRequestedThisStep;
         private readonly List<float3> m_PendingInPlaceRefreshNetPositions = new List<float3>();
+
+        internal bool ConsumeTempApplyRequested()
+        {
+            if (!m_TempApplyRequestedThisStep) return false;
+            m_TempApplyRequestedThisStep = false;
+            return true;
+        }
 
         // Notices mirroring SelectiveUndoUiSnapshot semantics so both HUDs stay in sync
         private string m_Notice = string.Empty;
@@ -198,9 +208,10 @@ namespace UndoLastAction
             int inPlaceWork = top.InPlaceNetPatches.Count;
             int relocateWork = top.RelocatePatches.Count;
             int areaDistrictWork = top.AreaDistrictChanges.Count;
+            int routeWork = top.RouteChanges.Count;
             int zoneWork = top.ZoneChanges.Count;
             int terrainWork = top.TerrainTileCount;
-            int totalWork = createdWork + delWork + inPlaceWork + relocateWork + areaDistrictWork + zoneWork + terrainWork;
+            int totalWork = createdWork + delWork + inPlaceWork + relocateWork + areaDistrictWork + routeWork + zoneWork + terrainWork;
             if (totalWork <= 0)
             {
                 return false;
@@ -223,6 +234,7 @@ namespace UndoLastAction
                     CreatedUnixSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                     HasRoadBuildReconciliation = top.HasRoadBuildReconciliation,
                     HasSemanticUpgradeOrReplace = top.HasSemanticUpgradeOrReplace,
+                    Bounds = top.Bounds,
                 }
                 : null;
             m_ActiveMask = effectiveMask;
@@ -234,6 +246,9 @@ namespace UndoLastAction
             m_ActiveSkippedWork = 0;
             m_ActiveWaitFrames = 0;
             m_ActiveDeletedSubTotal = delWork;
+            m_ActiveRouteIndex = 0;
+            m_ActiveRouteNextFrame = 0;
+            m_TempApplyRequestedThisStep = false;
             m_PendingInPlaceRefreshNetPositions.Clear();
             m_PendingInPlaceRefreshBuildings.Clear();
 
@@ -243,7 +258,8 @@ namespace UndoLastAction
                 hasInPlaceNets: inPlaceWork > 0,
                 hasInPlaceObjectsOrAreas: (relocateWork + areaDistrictWork) > 0,
                 hasZone: zoneWork > 0,
-                hasTerrain: terrainWork > 0);
+                hasTerrain: terrainWork > 0,
+                hasRoutes: routeWork > 0);
             m_ActivePhaseIndex = 0;
 
             m_Notice = (top.DeletedSnapshot != null && top.DeletedSnapshot.Truncated) ||
@@ -323,6 +339,9 @@ namespace UndoLastAction
             m_BarrierWaitFrames = 0;
             m_AwaitingDeletion.Clear();
             m_ActiveDeletedSubTotal = 0;
+            m_ActiveRouteIndex = 0;
+            m_ActiveRouteNextFrame = 0;
+            m_TempApplyRequestedThisStep = false;
             if (clearPendingRefresh)
             {
                 m_PendingInPlaceRefreshNetPositions.Clear();
@@ -526,6 +545,43 @@ namespace UndoLastAction
                     break;
                 }
 
+                case GlobalUndoExecutionPhase.RestoringRoutes:
+                {
+                    int frame = UnityEngine.Time.frameCount;
+                    if (frame < m_ActiveRouteNextFrame)
+                    {
+                        return true;
+                    }
+
+                    EntityCommandBuffer ecb = barrier.CreateCommandBuffer();
+                    bool emittedAnyTemp = false;
+                    while (m_ActiveRouteIndex < m_ActiveTx.RouteChanges.Count)
+                    {
+                        RouteChangeRecord rec = m_ActiveTx.RouteChanges[m_ActiveRouteIndex++];
+                        ExecuteSingleRouteChange(
+                            em, ecb, in rec, m_PendingInverseTx, m_EntityRemaps,
+                            out bool emittedTemp, out bool restored, out bool skipped);
+                        if (restored) m_ActiveCompletedWork++;
+                        if (skipped) m_ActiveSkippedWork++;
+                        if (emittedTemp)
+                        {
+                            // Strictly 1 route per 2-frame Temp -> ApplyTool cycle.
+                            emittedAnyTemp = true;
+                            m_TempApplyRequestedThisStep = true;
+                            m_ActiveRouteNextFrame = frame + 2;
+                            break;
+                        }
+                    }
+
+                    if (emittedAnyTemp)
+                    {
+                        return true;
+                    }
+
+                    m_ActivePhaseIndex++;
+                    break;
+                }
+
                 case GlobalUndoExecutionPhase.RestoringZoneAndTerrain:
                 {
                     EntityCommandBuffer ecb = barrier.CreateCommandBuffer();
@@ -591,6 +647,10 @@ namespace UndoLastAction
 
             if (inverseTx != null && inverseTx.HasAnyPayload)
             {
+                if (!inverseTx.Bounds.HasBounds)
+                {
+                    inverseTx.Bounds = ComputeTransactionBounds(inverseTx);
+                }
                 if (wasRedo)
                 {
                     m_History.Push(inverseTx);

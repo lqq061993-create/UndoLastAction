@@ -43,6 +43,8 @@ export const globalUndoTrackZone$ = bindValue<boolean>(GROUP, "globalUndoTrackZo
 export const globalUndoTrackTerrain$ = bindValue<boolean>(GROUP, "globalUndoTrackTerrain", true);
 export const globalUndoTrackRelocate$ = bindValue<boolean>(GROUP, "globalUndoTrackRelocate", true);
 export const globalUndoTrackAreaDistrict$ = bindValue<boolean>(GROUP, "globalUndoTrackAreaDistrict", true);
+export const globalUndoTrackRoutes$ = bindValue<boolean>(GROUP, "globalUndoTrackRoutes", true);
+export const globalUndoPreviewOverlay$ = bindValue<boolean>(GROUP, "globalUndoPreviewOverlay", false);
 export const globalUndoTerrainMemKB$ = bindValue<number>(GROUP, "globalUndoTerrainMemKB", 0);
 export const globalUndoYielding$ = bindValue<boolean>(GROUP, "globalUndoYielding", false);
 export const globalUndoYieldingTool$ = bindValue<string>(GROUP, "globalUndoYieldingTool", "");
@@ -99,6 +101,14 @@ export function setInputBlocked(blocked: boolean): void {
     trigger(GROUP, "setInputBlocked", blocked);
 }
 
+export function focusHistoryStep(stepId: number): void {
+    trigger(GROUP, "focusHistoryStep", stepId);
+}
+
+export function hoverHistoryStep(stepId: number): void {
+    trigger(GROUP, "hoverHistoryStep", stepId);
+}
+
 export interface GlobalUndoHistoryEntry {
     id: number;
     kind: string;
@@ -109,9 +119,11 @@ export interface GlobalUndoHistoryEntry {
     inPlace: number;
     relocates?: number;
     districts?: number;
+    routes?: number;
     zones: number;
     tiles?: number;
     terrainEvicted?: boolean;
+    hasBounds?: boolean;
     ts: number;
 }
 
@@ -138,6 +150,8 @@ export function useGlobalUndoState() {
         trackTerrain: useValue(globalUndoTrackTerrain$),
         trackRelocate: useValue(globalUndoTrackRelocate$),
         trackAreaDistrict: useValue(globalUndoTrackAreaDistrict$),
+        trackRoutes: useValue(globalUndoTrackRoutes$),
+        previewOverlay: useValue(globalUndoPreviewOverlay$),
         terrainMemKB: useValue(globalUndoTerrainMemKB$),
         yielding: useValue(globalUndoYielding$),
         yieldingTool: useValue(globalUndoYieldingTool$),

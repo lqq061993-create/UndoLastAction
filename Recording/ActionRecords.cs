@@ -49,6 +49,8 @@ namespace UndoLastAction
         public bool TrackTerrain;
         public bool TrackRelocate;
         public bool TrackAreaDistrict;
+        public bool TrackRoutes;
+        public bool PreviewOverlayEnabled;
         public bool ExternalToolYielding;
         public string ExternalToolName;
         public string ActiveStepKind;
@@ -75,6 +77,8 @@ namespace UndoLastAction
             TrackTerrain == other.TrackTerrain &&
             TrackRelocate == other.TrackRelocate &&
             TrackAreaDistrict == other.TrackAreaDistrict &&
+            TrackRoutes == other.TrackRoutes &&
+            PreviewOverlayEnabled == other.PreviewOverlayEnabled &&
             ExternalToolYielding == other.ExternalToolYielding &&
             string.Equals(ExternalToolName, other.ExternalToolName, StringComparison.Ordinal) &&
             string.Equals(ActiveStepKind, other.ActiveStepKind, StringComparison.Ordinal) &&
@@ -223,6 +227,47 @@ namespace UndoLastAction
         public Game.Policies.Policy[] Policies;
     }
 
+    internal enum RouteChangeMode
+    {
+        Create = 0,
+        Modify = 1,
+        Delete = 2,
+    }
+
+    internal struct RouteWaypointSnapshot
+    {
+        public float3 Position;
+        public Entity ConnectedEntity;
+        public Entity ConnectedPrefab;
+        public float3 ConnectedPosition;
+        public Entity OriginalWaypoint;
+    }
+
+    internal struct RouteChangeRecord
+    {
+        public RouteChangeMode Mode;
+        public Entity RouteEntity;
+        public Entity Prefab;
+        public bool HasColor;
+        public Color32 Color;
+        public RouteWaypointSnapshot[] TargetWaypoints;
+        public RouteWaypointSnapshot[] ExpectedWaypoints;
+    }
+
+    internal struct ActionBounds
+    {
+        public const int MaxSamplePoints = 32;
+
+        public bool HasBounds;
+        public float3 Min;
+        public float3 Max;
+        public float3 FocusPoint;
+        public float3[] SamplePoints;
+
+        public float HorizontalSpan =>
+            HasBounds ? math.max(Max.x - Min.x, Max.z - Min.z) : 0f;
+    }
+
     internal sealed class GlobalUndoTransaction : IGlobalUndoHistoryItem
     {
         public int StepId;
@@ -240,6 +285,7 @@ namespace UndoLastAction
         public readonly Dictionary<Entity, InPlaceNetExpectedState> InPlaceNetExpected = new Dictionary<Entity, InPlaceNetExpectedState>();
         public readonly Dictionary<Entity, InPlaceObjectRelocateRecord> RelocatePatches = new Dictionary<Entity, InPlaceObjectRelocateRecord>();
         public readonly List<AreaDistrictChangeRecord> AreaDistrictChanges = new List<AreaDistrictChangeRecord>();
+        public readonly List<RouteChangeRecord> RouteChanges = new List<RouteChangeRecord>();
         public readonly List<Entity> PreservedSplitRefreshTargets = new List<Entity>();
         public readonly Dictionary<Entity, ZoneBlockSnapshot> ZoneChanges = new Dictionary<Entity, ZoneBlockSnapshot>();
         internal readonly Dictionary<Entity, ZoneBlockSnapshot> PendingZoneChanges = new Dictionary<Entity, ZoneBlockSnapshot>();
@@ -247,6 +293,7 @@ namespace UndoLastAction
         public bool TerrainEvicted;
         public bool HasRoadBuildReconciliation;
         public bool HasSemanticUpgradeOrReplace;
+        public ActionBounds Bounds;
 
         // Per-frame transient maps while the stroke is open; cleared on Finalize().
         internal Dictionary<Entity, InPlaceNetRecord> PendingModifiedInPlace;
@@ -259,6 +306,10 @@ namespace UndoLastAction
         internal Dictionary<Entity, AreaDistrictChangeRecord> PendingAreaModifyCandidates;
         internal Dictionary<Entity, AreaDistrictChangeRecord> PendingAreaDeleteCandidates;
         internal HashSet<Entity> RecordedAreaDistrictEntities;
+        internal Dictionary<Entity, RouteChangeRecord> PendingRouteModifyCandidates;
+        internal Dictionary<Entity, RouteChangeRecord> PendingRouteDeleteCandidates;
+        internal HashSet<Entity> RecordedRouteEntities;
+        internal List<float3> PendingCapturedPositions;
 
         public bool IsBulkDelete => Kind == GlobalUndoActionKind.BulkDelete;
 
@@ -267,6 +318,7 @@ namespace UndoLastAction
         public int InPlaceNetCount => InPlaceNetPatches.Count;
         public int RelocateCount => RelocatePatches.Count;
         public int AreaDistrictCount => AreaDistrictChanges.Count;
+        public int RouteCount => RouteChanges.Count;
         public int ZoneBlockCount => ZoneChanges.Count;
         public int TerrainTileCount => TerrainPatch != null ? TerrainPatch.TileCount : 0;
 
@@ -275,7 +327,7 @@ namespace UndoLastAction
             get
             {
                 int sum = CreatedEntities.Count + DeletedCount + InPlaceNetPatches.Count +
-                          RelocatePatches.Count + AreaDistrictChanges.Count + ZoneChanges.Count;
+                          RelocatePatches.Count + AreaDistrictChanges.Count + RouteChanges.Count + ZoneChanges.Count;
                 if (TerrainTileCount > 0) sum += TerrainTileCount;
                 return sum;
             }
@@ -287,6 +339,7 @@ namespace UndoLastAction
             InPlaceNetPatches.Count > 0 ||
             RelocatePatches.Count > 0 ||
             AreaDistrictChanges.Count > 0 ||
+            RouteChanges.Count > 0 ||
             ZoneChanges.Count > 0 ||
             (TerrainPatch != null && TerrainPatch.TileCount > 0);
 
@@ -298,6 +351,7 @@ namespace UndoLastAction
             InPlaceNetPatches.Count > 0 ||
             RelocatePatches.Count > 0 ||
             AreaDistrictChanges.Count > 0 ||
+            RouteChanges.Count > 0 ||
             ZoneChanges.Count > 0;
 
         public void EvictTerrain()
@@ -322,6 +376,10 @@ namespace UndoLastAction
             PendingAreaModifyCandidates = null;
             PendingAreaDeleteCandidates = null;
             RecordedAreaDistrictEntities = null;
+            PendingRouteModifyCandidates = null;
+            PendingRouteDeleteCandidates = null;
+            RecordedRouteEntities = null;
+            PendingCapturedPositions = null;
             CreatedEntitySet.Clear();
             CapturedDeletedOriginals.Clear();
         }
@@ -339,9 +397,11 @@ namespace UndoLastAction
                 InPlaceNetCount = InPlaceNetPatches.Count,
                 RelocateCount = RelocatePatches.Count,
                 AreaDistrictCount = AreaDistrictChanges.Count,
+                RouteCount = RouteChanges.Count,
                 ZoneBlockCount = ZoneChanges.Count,
                 TerrainTileCount = TerrainTileCount,
                 TerrainEvicted = TerrainEvicted,
+                HasBounds = Bounds.HasBounds,
                 CreatedUnixSeconds = CreatedUnixSeconds,
             };
         }

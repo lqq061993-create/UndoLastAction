@@ -6,7 +6,9 @@ import {
     canUse$,
     clearGlobalUndoHistory,
     dismissUndoNotice,
+    focusHistoryStep,
     GlobalUndoHistoryEntry,
+    hoverHistoryStep,
     optUndoFx$,
     redoLastAction,
     setGlobalUndoPanelOpen,
@@ -48,6 +50,8 @@ function formatKindLabel(kind: string, t: (id: string, fallback: string) => stri
             return t("UndoLastAction.GlobalUndoKindRelocate", "Relocate");
         case "district":
             return t("UndoLastAction.GlobalUndoKindDistrict", "District / Area");
+        case "route":
+            return t("UndoLastAction.GlobalUndoKindRoute", "Transport Route");
         case "mixed":
             return t("UndoLastAction.GlobalUndoKindMixed", "Mixed Action");
         default:
@@ -65,6 +69,9 @@ function formatEntryDetail(entry: GlobalUndoHistoryEntry, t: (id: string, fallba
         (entry.districts || 0);
     if (entityCount > 0) {
         parts.push(`${entityCount} ${t("UndoLastAction.GlobalUndoItemsUnit", "items")}`);
+    }
+    if (entry.routes && entry.routes > 0) {
+        parts.push(`${entry.routes} ${t("UndoLastAction.GlobalUndoRoutesUnit", "routes")}`);
     }
     if (entry.zones > 0) {
         parts.push(`${entry.zones} ${t("UndoLastAction.GlobalUndoZonesUnit", "blocks")}`);
@@ -321,6 +328,12 @@ export function GlobalUndoOverlay(): JSX.Element | null {
             enabled: globalUndo.enabled && globalUndo.trackAreaDistrict,
             raw: globalUndo.trackAreaDistrict,
         },
+        {
+            key: "undoTrackRoutes",
+            label: t("UndoLastAction.GlobalUndoTrackRoutes", "Route"),
+            enabled: globalUndo.enabled && globalUndo.trackRoutes,
+            raw: globalUndo.trackRoutes,
+        },
     ];
 
     const finishedSummary = formatUndoFinishedSummary(undo, t);
@@ -534,6 +547,13 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                             <div
                                                 key={entry.id}
                                                 className={idx === 0 ? styles.historyRowTop : styles.historyRow}
+                                                onMouseEnter={() => {
+                                                    if (entry.hasBounds) hoverHistoryStep(entry.id);
+                                                }}
+                                                onMouseLeave={() => hoverHistoryStep(-1)}
+                                                onDoubleClick={() => {
+                                                    if (entry.hasBounds) focusHistoryStep(entry.id);
+                                                }}
                                             >
                                                 <div className={styles.historyLeft}>
                                                     <span
@@ -554,9 +574,29 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                                         </span>
                                                     </div>
                                                 </div>
-                                                <span className={styles.historyRight}>
-                                                    {formatRelativeTime(entry.ts, nowSec, entry.id, t)}
-                                                </span>
+                                                <div className={styles.historyRightGroup}>
+                                                    <span className={styles.historyRight}>
+                                                        {formatRelativeTime(entry.ts, nowSec, entry.id, t)}
+                                                    </span>
+                                                    {entry.hasBounds && (
+                                                        <Tooltip
+                                                            tooltip={t(
+                                                                "UndoLastAction.GlobalUndoFocusCameraTooltip",
+                                                                "Focus camera on this step's location (or double-click row)"
+                                                            )}
+                                                            delayTime={0}
+                                                        >
+                                                            <Button
+                                                                variant="flat"
+                                                                focusKey={focusDisabledKey}
+                                                                className={styles.historyFocusBtn}
+                                                                onSelect={() => focusHistoryStep(entry.id)}
+                                                            >
+                                                                ⌖
+                                                            </Button>
+                                                        </Tooltip>
+                                                    )}
+                                                </div>
                                             </div>
                                         ))
                                     )}
@@ -572,6 +612,14 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                         </span>
                                     </div>
                                     <div className={styles.trackingRightGroup}>
+                                        <Button
+                                            variant="flat"
+                                            focusKey={focusDisabledKey}
+                                            className={globalUndo.previewOverlay ? styles.masterToggleOn : styles.masterToggleOff}
+                                            onSelect={() => setOption("enableHistoryPreviewOverlay", !globalUndo.previewOverlay)}
+                                        >
+                                            {t("UndoLastAction.GlobalUndoPreviewOverlay", "Preview")}
+                                        </Button>
                                         <Button
                                             variant="flat"
                                             focusKey={focusDisabledKey}

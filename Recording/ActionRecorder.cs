@@ -67,6 +67,7 @@ namespace UndoLastAction
                 TrackTerrain = s.UndoTrackTerrain,
                 TrackRelocate = s.UndoTrackRelocate,
                 TrackAreaDistrict = s.UndoTrackAreaDistrict,
+                TrackRoutes = s.UndoTrackRoutes,
                 CoalesceBrushStrokes = s.CoalesceBrushStrokes,
             };
         }
@@ -170,6 +171,10 @@ namespace UndoLastAction
                 return;
             }
 
+            if (!tx.Bounds.HasBounds)
+            {
+                tx.Bounds = ComputeTransactionBounds(tx);
+            }
             tx.ClearTransientState();
             SyncHistoryDepthLimit();
             m_CaptureFailedCount = 0;
@@ -212,6 +217,40 @@ namespace UndoLastAction
         internal GlobalUndoTransaction PeekTopTransaction() => m_History.Peek();
         internal GlobalUndoTransaction PeekTopRedoTransaction() => m_RedoStack.Peek();
 
+        internal bool TryGetStepBounds(int stepId, out GlobalUndoActionKind kind, out ActionBounds bounds)
+        {
+            kind = GlobalUndoActionKind.None;
+            bounds = default;
+            if (stepId <= 0) return false;
+
+            if (m_OpenStroke != null && m_OpenStroke.StepId == stepId)
+            {
+                kind = ClassifyTransactionKind(m_OpenStroke);
+                bounds = m_OpenStroke.Bounds.HasBounds ? m_OpenStroke.Bounds : ComputeTransactionBounds(m_OpenStroke);
+                return bounds.HasBounds;
+            }
+
+            if (m_ActiveTx != null && m_ActiveTx.StepId == stepId)
+            {
+                kind = m_ActiveTx.Kind;
+                bounds = m_ActiveTx.Bounds;
+                return bounds.HasBounds;
+            }
+
+            for (int i = 0; i < m_History.Count; i++)
+            {
+                GlobalUndoTransaction tx = m_History.GetNewestAt(i);
+                if (tx != null && tx.StepId == stepId)
+                {
+                    kind = tx.Kind;
+                    bounds = tx.Bounds;
+                    return bounds.HasBounds;
+                }
+            }
+
+            return false;
+        }
+
         private static GlobalUndoActionKind ClassifyTransactionKind(GlobalUndoTransaction tx)
         {
             bool hasCreated = tx.CreatedEntities.Count > 0;
@@ -230,7 +269,8 @@ namespace UndoLastAction
                 hasZone: tx.ZoneChanges.Count > 0,
                 hasTerrain: tx.TerrainPatch != null && tx.TerrainPatch.TileCount > 0,
                 hasRelocate: tx.RelocatePatches.Count > 0,
-                hasAreaDistrict: tx.AreaDistrictChanges.Count > 0);
+                hasAreaDistrict: tx.AreaDistrictChanges.Count > 0,
+                hasRoute: tx.RouteChanges.Count > 0);
         }
 
         public void FlushOpenStroke()
@@ -362,6 +402,10 @@ namespace UndoLastAction
                     PendingAreaModifyCandidates = new Dictionary<Entity, AreaDistrictChangeRecord>(),
                     PendingAreaDeleteCandidates = new Dictionary<Entity, AreaDistrictChangeRecord>(),
                     RecordedAreaDistrictEntities = new HashSet<Entity>(),
+                    PendingRouteModifyCandidates = new Dictionary<Entity, RouteChangeRecord>(),
+                    PendingRouteDeleteCandidates = new Dictionary<Entity, RouteChangeRecord>(),
+                    RecordedRouteEntities = new HashSet<Entity>(),
+                    PendingCapturedPositions = new List<float3>(16),
                 };
             }
 
@@ -389,6 +433,12 @@ namespace UndoLastAction
                 (GlobalUndoPolicy.IsAreaToolId(toolId) || GlobalUndoPolicy.IsBulldozeToolId(toolId)))
             {
                 CaptureAreaDistrictPreApply(em, tempQuery, m_OpenStroke);
+            }
+
+            if (opts.TrackRoutes && hasTemp &&
+                (GlobalUndoPolicy.IsRouteToolId(toolId) || GlobalUndoPolicy.IsBulldozeToolId(toolId)))
+            {
+                CaptureRoutePreApply(em, tempQuery, m_OpenStroke);
             }
         }
 
@@ -438,15 +488,19 @@ namespace UndoLastAction
             // 2. Resolve pending deleted/modified originals: unreconciled deleted -> DeletedSnapshot, alive & mutated -> InPlaceNetPatch
             ResolvePendingModifiedOriginals(em, m_OpenStroke, opts, reconciledOriginals, replacedNodeMap);
 
-            // 2B. Confirm relocated objects/buildings and district/area edits
+            // 2B. Confirm relocated objects/buildings, district/area edits, and transport route edits
             ConfirmRelocatePostApply(em, m_OpenStroke, in opts);
             ConfirmAreaDistrictPostApply(em, createdList, m_OpenStroke, in opts);
+            ConfirmRoutePostApply(em, createdList, m_OpenStroke, in opts);
 
             // 3. Capture newly created entities from this frame (excluding reconciled surviving adjacent roads)
             if ((opts.TrackBuild || opts.TrackUpgrade) && createdList != null && createdList.Count > 0)
             {
                 CaptureCreatedEntitiesPostApply(em, createdList, m_OpenStroke, reconciledSkipCreated);
             }
+
+            // 3B. Capture live entity positions for world bounds preview & camera jump before entities can change
+            CollectLiveEntityPositionsForBounds(em, m_OpenStroke, createdList);
 
             // 4. Clear per-frame lineage maps so subsequent frames in a coalesced stroke start clean
             m_OpenStroke.PendingTempLineage?.Clear();
@@ -562,6 +616,8 @@ namespace UndoLastAction
                 TrackTerrain = opts.TrackTerrain,
                 TrackRelocate = opts.TrackRelocate,
                 TrackAreaDistrict = opts.TrackAreaDistrict,
+                TrackRoutes = opts.TrackRoutes,
+                PreviewOverlayEnabled = Mod.Settings != null && Mod.Settings.EnableHistoryPreviewOverlay,
                 ExternalToolYielding = yielding,
                 ExternalToolName = yielding ? (string.IsNullOrEmpty(activeToolId) ? activeToolType : activeToolId) : string.Empty,
                 ActiveStepKind = m_ActiveTx != null ? GlobalUndoPolicy.FormatActionKindCode(m_ActiveTx.Kind) : "none",

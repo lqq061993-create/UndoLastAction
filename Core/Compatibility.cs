@@ -21,9 +21,12 @@ namespace UndoLastAction
                 "Game.SystemUpdatePhase", "Game.Tools.Temp", "Game.Common.Created", "Game.Common.Applied",
                 "Game.Common.Updated", "Game.Zones.Cell", "Game.Zones.Block",
                 "Game.Tools.ApplyObjectsSystem", "Game.Tools.ApplyNetSystem", "Game.Tools.ApplyAreasSystem",
-                "Game.Tools.ApplyZonesSystem", "Game.Tools.ApplyBrushesSystem", "Game.Tools.Brush",
+                "Game.Tools.ApplyZonesSystem", "Game.Tools.ApplyBrushesSystem", "Game.Tools.ApplyRoutesSystem",
+                "Game.Tools.Brush",
                 "Game.Prefabs.TerraformingData", "Game.Simulation.TerrainSystem",
                 "Game.Areas.District", "Game.Areas.OverlayDistrict", "Game.Areas.Node", "Game.Policies.Policy",
+                "Game.Routes.Route", "Game.Routes.RouteWaypoint", "Game.Routes.Position",
+                "Game.Routes.Connected", "Game.Routes.Color",
             },
             new[]
             {
@@ -36,6 +39,8 @@ namespace UndoLastAction
                 "Game.Tools.CreationDefinition", "Game.Tools.NetCourse", "Game.Tools.ObjectDefinition",
                 "Game.Tools.ToolOutputBarrier", "Game.Tools.ToolOutputSystem", "Game.Tools.ToolBaseSystem",
                 "Game.Tools.CourseSplitSystem", "Game.Tools.Warning", "Game.Tools.Error",
+                "Game.Tools.GenerateRoutesSystem", "Game.Tools.ColorDefinition",
+                "Game.Routes.WaypointDefinition", "Game.Prefabs.RouteData",
                 "Game.Prefabs.PrefabRef", "Game.Net.SubNet",
                 "Game.Net.LocalConnect", "Game.Net.ConnectedNode", "Game.Net.SubReplacement",
                 "Game.Areas.SurfaceLayerData", "Game.Net.NetCustomColorVariation", "Game.Rendering.MeshColorVariation",
@@ -44,6 +49,7 @@ namespace UndoLastAction
             new[]
             {
                 "Game.UI.UISystemBase", "Game.Input.InputManager", "Game.Input.ProxyAction",
+                "Game.Rendering.OverlayRenderSystem", "Game.Rendering.CameraUpdateSystem", "Game.CameraController",
                 "Colossal.Localization.LocalizationManager", "Colossal.UI.Binding.ValueBinding`1",
                 "Colossal.UI.Binding.TriggerBinding",
             },

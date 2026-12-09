@@ -709,12 +709,46 @@
     text-overflow: ellipsis;
 }
 
-.historyRight {
+.historyRightGroup {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
     margin-left: 8rem;
+}
+
+.historyRight {
     font-size: 9.5rem;
     color: rgba(176, 198, 240, 0.72);
     white-space: nowrap;
     flex-shrink: 0;
+}
+
+.historyFocusBtn {
+    width: 20rem;
+    height: 20rem;
+    margin-left: 6rem;
+    padding: 0;
+    border-radius: 5rem;
+    background-color: rgba(34, 52, 98, 0.72);
+    border-width: 1rem;
+    border-style: solid;
+    border-color: rgba(125, 211, 252, 0.42);
+    color: #bae6fd;
+    font-size: 12rem;
+    line-height: 1;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+
+    &:hover {
+        background-color: rgba(56, 189, 248, 0.34);
+        border-color: #ffffff;
+        color: #ffffff;
+    }
 }
 
 .trackingSection {
@@ -809,14 +843,16 @@
 .chipRow {
     display: flex;
     flex-direction: row;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
 }
 
 .toggleChipOn {
-    flex: 1 1 0;
+    flex: 1 1 22%;
     min-width: 0;
-    margin-right: 5rem;
+    margin-right: 4rem;
+    margin-bottom: 4rem;
     padding: 4rem 4rem;
     border-radius: 6rem;
     background-color: rgba(34, 62, 128, 0.46);
@@ -834,10 +870,6 @@
     white-space: nowrap;
     cursor: pointer;
 
-    &:last-child {
-        margin-right: 0;
-    }
-
     &:hover {
         border-color: rgba(196, 181, 253, 0.94);
         color: #ffffff;
@@ -845,9 +877,10 @@
 }
 
 .toggleChipOff {
-    flex: 1 1 0;
+    flex: 1 1 22%;
     min-width: 0;
-    margin-right: 5rem;
+    margin-right: 4rem;
+    margin-bottom: 4rem;
     padding: 4rem 4rem;
     border-radius: 6rem;
     background-color: rgba(20, 26, 48, 0.68);
@@ -863,10 +896,6 @@
     justify-content: center;
     white-space: nowrap;
     cursor: pointer;
-
-    &:last-child {
-        margin-right: 0;
-    }
 
     &:hover {
         border-color: rgba(138, 168, 255, 0.42);

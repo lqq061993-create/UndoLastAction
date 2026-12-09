@@ -10,7 +10,7 @@
     <Compile Include="harness/*.cs" />
     <Compile Include="SettingsApiShim.cs" />
     <Compile Include="../Core/Settings.cs;../Core/LegacySettingsMigrator.cs;../Core/Compatibility.cs" />
-    <Compile Include="../Recording/*.cs;../Replay/*.cs;../Interop/*.cs;../Systems/UndoReplaySystem.cs;../Systems/UndoTempGuardSystem.cs;../Systems/UndoUISystem.cs" />
+    <Compile Include="../Recording/*.cs;../Replay/*.cs;../Interop/*.cs;../Systems/UndoReplaySystem.cs;../Systems/UndoTempGuardSystem.cs;../Systems/UndoPreviewOverlaySystem.cs;../Systems/UndoUISystem.cs" />
     <Reference Include="Unity.Mathematics" HintPath="$(GameManagedDir)/Unity.Mathematics.dll" />
     <Reference Include="Colossal.Mathematics" HintPath="$(GameManagedDir)/Colossal.Mathematics.dll" />
   </ItemGroup>

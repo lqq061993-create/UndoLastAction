@@ -48,6 +48,8 @@ namespace UndoLastAction
         private ValueBinding<bool> m_GlobalUndoTrackTerrainBinding;
         private ValueBinding<bool> m_GlobalUndoTrackRelocateBinding;
         private ValueBinding<bool> m_GlobalUndoTrackAreaDistrictBinding;
+        private ValueBinding<bool> m_GlobalUndoTrackRoutesBinding;
+        private ValueBinding<bool> m_GlobalUndoPreviewOverlayBinding;
         private ValueBinding<int> m_GlobalUndoTerrainMemKbBinding;
         private ValueBinding<bool> m_GlobalUndoYieldingBinding;
         private ValueBinding<string> m_GlobalUndoYieldingToolBinding;
@@ -108,6 +110,8 @@ namespace UndoLastAction
             AddBinding(m_GlobalUndoTrackTerrainBinding = new ValueBinding<bool>(Group, "globalUndoTrackTerrain", true));
             AddBinding(m_GlobalUndoTrackRelocateBinding = new ValueBinding<bool>(Group, "globalUndoTrackRelocate", true));
             AddBinding(m_GlobalUndoTrackAreaDistrictBinding = new ValueBinding<bool>(Group, "globalUndoTrackAreaDistrict", true));
+            AddBinding(m_GlobalUndoTrackRoutesBinding = new ValueBinding<bool>(Group, "globalUndoTrackRoutes", true));
+            AddBinding(m_GlobalUndoPreviewOverlayBinding = new ValueBinding<bool>(Group, "globalUndoPreviewOverlay", false));
             AddBinding(m_GlobalUndoTerrainMemKbBinding = new ValueBinding<int>(Group, "globalUndoTerrainMemKB", 0));
             AddBinding(m_GlobalUndoYieldingBinding = new ValueBinding<bool>(Group, "globalUndoYielding", false));
             AddBinding(m_GlobalUndoYieldingToolBinding = new ValueBinding<string>(Group, "globalUndoYieldingTool", string.Empty));
@@ -135,6 +139,8 @@ namespace UndoLastAction
             {
                 if (Mod.Replay != null) Mod.Replay.InputBlocked = m_WasAvailable && inputBlocked;
             }));
+            AddBinding(new TriggerBinding<int>(Group, "focusHistoryStep", stepId => Mod.Replay?.FocusHistoryStep(stepId)));
+            AddBinding(new TriggerBinding<int>(Group, "hoverHistoryStep", stepId => Mod.Replay?.SetHoveredHistoryStep(stepId)));
             AddBinding(new TriggerBinding<string, bool>(Group, "setOption", SetOption));
         }
 
@@ -149,7 +155,11 @@ namespace UndoLastAction
             if (!canUse)
             {
                 m_PanelOpen = false;
-                if (replay != null) replay.InputBlocked = false;
+                if (replay != null)
+                {
+                    replay.InputBlocked = false;
+                    replay.SetHoveredHistoryStep(-1);
+                }
             }
 
             UndoAssetMask selectedCategories = canUse ? replay.SelectedCategories : UndoAssetMask.All;
@@ -208,6 +218,8 @@ namespace UndoLastAction
             m_GlobalUndoTrackTerrainBinding.Update(!canUse || globalUndoUi.TrackTerrain);
             m_GlobalUndoTrackRelocateBinding.Update(!canUse || globalUndoUi.TrackRelocate);
             m_GlobalUndoTrackAreaDistrictBinding.Update(!canUse || globalUndoUi.TrackAreaDistrict);
+            m_GlobalUndoTrackRoutesBinding.Update(!canUse || globalUndoUi.TrackRoutes);
+            m_GlobalUndoPreviewOverlayBinding.Update(canUse && globalUndoUi.PreviewOverlayEnabled);
             m_GlobalUndoTerrainMemKbBinding.Update(canUse ? globalUndoUi.TerrainMemoryKB : 0);
             m_GlobalUndoYieldingBinding.Update(canUse && globalUndoUi.ExternalToolYielding);
             m_GlobalUndoYieldingToolBinding.Update(canUse ? (globalUndoUi.ExternalToolName ?? string.Empty) : string.Empty);
@@ -228,6 +240,10 @@ namespace UndoLastAction
         private void SetPanelOpen(bool open)
         {
             m_PanelOpen = open && m_WasAvailable && Mod.Replay?.CanUse == true;
+            if (!m_PanelOpen)
+            {
+                Mod.Replay?.SetHoveredHistoryStep(-1);
+            }
             m_GlobalUndoPanelOpenBinding.Update(m_PanelOpen);
         }
 
@@ -261,6 +277,11 @@ namespace UndoLastAction
                 case "undoTrackTerrain": settings.UndoTrackTerrain = value; break;
                 case "undoTrackRelocate": settings.UndoTrackRelocate = value; break;
                 case "undoTrackAreaDistrict": settings.UndoTrackAreaDistrict = value; break;
+                case "undoTrackRoutes": settings.UndoTrackRoutes = value; break;
+                case "enableHistoryPreviewOverlay":
+                    settings.EnableHistoryPreviewOverlay = value;
+                    if (!value) Mod.Replay?.SetHoveredHistoryStep(-1);
+                    break;
                 case "undoBuildings": settings.UndoBuildings = value; break;
                 case "undoNetworks": settings.UndoNetworks = value; break;
                 case "undoAreas": settings.UndoAreas = value; break;

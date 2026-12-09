@@ -4,6 +4,7 @@ using Colossal.Serialization.Entities;
 using Game;
 using Game.Common;
 using Game.Input;
+using Game.Rendering;
 using Game.Simulation;
 using Game.Tools;
 using Unity.Collections;
@@ -38,7 +39,9 @@ namespace UndoLastAction
         private int m_TempEmitFrame = -1;
         private int m_TempApplyFrame = -1;
         private bool m_TempRequireToolRefresh;
+        private int m_HoveredStepId = -1;
 
+        internal int HoveredStepId => m_HoveredStepId;
         internal bool InputBlocked { get; set; }
         internal bool CanUse => Mod.RuntimeActive && Tools != null && (Tools.actionMode & GameMode.GameOrEditor) != 0;
         internal bool IsTempGuardActiveForFrame(int frame) => m_TempEmitFrame == frame || m_TempApplyFrame == frame;
@@ -131,6 +134,7 @@ namespace UndoLastAction
             m_TempEmitFrame = -1;
             m_TempApplyFrame = -1;
             m_TempRequireToolRefresh = false;
+            m_HoveredStepId = -1;
             InputBlocked = false;
             SetEnabled(m_Undo, false);
             SetEnabled(m_Redo, false);
@@ -156,6 +160,29 @@ namespace UndoLastAction
         {
             if (History.StopActiveUndo(Snapshots))
                 m_Refresh.Schedule(Snapshots, History);
+        }
+
+        internal void SetHoveredHistoryStep(int stepId)
+        {
+            m_HoveredStepId = stepId > 0 ? stepId : -1;
+        }
+
+        internal bool FocusHistoryStep(int stepId)
+        {
+            if (!CanUse || stepId <= 0) return false;
+            if (!History.TryGetStepBounds(stepId, out _, out ActionBounds bounds) || !bounds.HasBounds)
+            {
+                return false;
+            }
+
+            CameraUpdateSystem cameraSystem = World.GetExistingSystemManaged<CameraUpdateSystem>();
+            if (cameraSystem == null) return false;
+            if (cameraSystem.activeCameraController is CameraController gameplay && gameplay.controllerEnabled)
+            {
+                gameplay.pivot = new Vector3(bounds.FocusPoint.x, bounds.FocusPoint.y, bounds.FocusPoint.z);
+                return true;
+            }
+            return false;
         }
 
         protected override void OnUpdate()
@@ -212,7 +239,7 @@ namespace UndoLastAction
                     World.GetExistingSystemManaged<Game.Net.SearchSystem>(),
                     Snapshots, out bool completed,
                     cityConfig != null && cityConfig.leftHandTraffic);
-                if (Snapshots.ConsumeTempBuildingEmitted())
+                if (Snapshots.ConsumeTempBuildingEmitted() || History.ConsumeTempApplyRequested())
                 {
                     m_TempCyclePendingApply = true;
                     m_TempEmitFrame = frame;

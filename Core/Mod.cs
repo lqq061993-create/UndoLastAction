@@ -45,6 +45,7 @@ namespace UndoLastAction
                 updateSystem.UpdateAt<UndoPostApplySystem>(SystemUpdatePhase.PostTool);
             }
             updateSystem.UpdateAt<UndoUISystem>(SystemUpdatePhase.UIUpdate);
+            updateSystem.UpdateBefore<UndoPreviewOverlaySystem, Game.Rendering.OverlayRenderSystem>(SystemUpdatePhase.Rendering);
         }
 
         public void OnDispose()

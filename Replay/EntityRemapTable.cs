@@ -25,6 +25,7 @@ namespace UndoLastAction
             internal quaternion Rotation;
             internal Bezier4x3? Course;
             internal bool IsArea;
+            internal bool IsRoute;
             internal Policy[] AreaPolicies;
             internal int SubmittedFrame;
             internal Entity Candidate;
@@ -66,6 +67,19 @@ namespace UndoLastAction
             });
         }
 
+        internal void ExpectRoute(Entity original, Entity prefab, float3 firstWaypointPos)
+        {
+            if (original == Entity.Null) return;
+            m_Pending.Add(new Request
+            {
+                Original = original,
+                Prefab = prefab,
+                Position = firstWaypointPos,
+                IsRoute = true,
+                SubmittedFrame = UnityEngine.Time.frameCount,
+            });
+        }
+
         internal void Observe(EntityManager manager, EntityQuery created, int frame)
         {
             if (!HasPending) return;
@@ -79,8 +93,8 @@ namespace UndoLastAction
                 Request match = null;
                 foreach (Request request in m_Pending)
                 {
-                    bool seedMatch = request.IsArea
-                        ? (!hasSeed || request.Seed == seed)
+                    bool seedMatch = (request.IsArea || request.IsRoute)
+                        ? (request.IsRoute || !hasSeed || request.Seed == seed)
                         : (hasSeed && request.Seed == seed);
                     if (request.Prefab != prefab || !seedMatch || request.Original == entity ||
                         frame < request.SubmittedFrame || frame > request.SubmittedFrame + ObservationFrames ||
@@ -164,6 +178,16 @@ namespace UndoLastAction
                 if (!manager.HasComponent<Game.Areas.Area>(entity) || !manager.HasBuffer<Game.Areas.Node>(entity)) return false;
                 var nodes = manager.GetBuffer<Game.Areas.Node>(entity, isReadOnly: true);
                 return nodes.Length > 0 && Near(nodes[0].m_Position, request.Position, 0.25f);
+            }
+
+            if (request.IsRoute)
+            {
+                if (!manager.HasComponent<Game.Routes.Route>(entity) || !manager.HasBuffer<Game.Routes.RouteWaypoint>(entity)) return false;
+                var waypoints = manager.GetBuffer<Game.Routes.RouteWaypoint>(entity, isReadOnly: true);
+                if (waypoints.Length == 0) return false;
+                Entity firstWp = waypoints[0].m_Waypoint;
+                if (firstWp == Entity.Null || !manager.Exists(firstWp) || !manager.HasComponent<Game.Routes.Position>(firstWp)) return false;
+                return Near(manager.GetComponentData<Game.Routes.Position>(firstWp).m_Position, request.Position, 0.5f);
             }
 
             if (!manager.HasComponent<Game.Objects.Transform>(entity)) return false;

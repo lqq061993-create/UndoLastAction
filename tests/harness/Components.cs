@@ -496,6 +496,41 @@ namespace UnityEngine
         public static bool operator ==(Color lhs, Color rhs) => lhs.Equals(rhs);
         public static bool operator !=(Color lhs, Color rhs) => !lhs.Equals(rhs);
     }
+
+    public struct Color32 : IEquatable<Color32>
+    {
+        public byte r, g, b, a;
+        public Color32(byte r, byte g, byte b, byte a) { this.r = r; this.g = g; this.b = b; this.a = a; }
+        public bool Equals(Color32 other) => r == other.r && g == other.g && b == other.b && a == other.a;
+        public override bool Equals(object obj) => obj is Color32 other && Equals(other);
+        public override int GetHashCode() => (r << 24) | (g << 16) | (b << 8) | a;
+        public static bool operator ==(Color32 lhs, Color32 rhs) => lhs.Equals(rhs);
+        public static bool operator !=(Color32 lhs, Color32 rhs) => !lhs.Equals(rhs);
+    }
+
+    public struct Vector3 : IEquatable<Vector3>
+    {
+        public float x, y, z;
+        public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+        public bool Equals(Vector3 other) => x == other.x && y == other.y && z == other.z;
+        public override bool Equals(object obj) => obj is Vector3 other && Equals(other);
+        public override int GetHashCode() => unchecked(((x.GetHashCode() * 397) ^ y.GetHashCode()) * 397 ^ z.GetHashCode());
+    }
+}
+
+namespace Game
+{
+    public interface IGameCameraController
+    {
+        bool controllerEnabled { get; set; }
+    }
+
+    public sealed class CameraController : IGameCameraController
+    {
+        public bool controllerEnabled { get; set; } = true;
+        public UnityEngine.Vector3 pivot { get; set; }
+        public float zoom { get; set; } = 300f;
+    }
 }
 
 namespace Game.Rendering
@@ -517,6 +552,51 @@ namespace Game.Rendering
     {
         public byte m_Number;
         public MeshColorVariation(byte number) { m_Number = number; }
+    }
+
+    public sealed class CameraUpdateSystem
+    {
+        public Game.IGameCameraController activeCameraController { get; set; }
+    }
+
+    public sealed class OverlayRenderSystem
+    {
+        [Flags]
+        public enum StyleFlags { None = 0, Grid = 1, Projected = 2, DepthFadeBelow = 4 }
+
+        public int GetBufferCalls { get; private set; }
+        public int DashedLineCalls { get; private set; }
+        public int CircleCalls { get; private set; }
+
+        public void ResetCounters()
+        {
+            GetBufferCalls = 0;
+            DashedLineCalls = 0;
+            CircleCalls = 0;
+        }
+
+        public struct Buffer
+        {
+            private readonly OverlayRenderSystem m_Owner;
+            public Buffer(OverlayRenderSystem owner) { m_Owner = owner; }
+            public void DrawDashedLine(UnityEngine.Color outlineColor, UnityEngine.Color fillColor, float outlineWidth, StyleFlags styleFlags, Colossal.Mathematics.Line3.Segment line, float width, float dashLength, float gapLength)
+            {
+                if (m_Owner != null) m_Owner.DashedLineCalls++;
+            }
+            public void DrawCircle(UnityEngine.Color outlineColor, UnityEngine.Color fillColor, float outlineWidth, StyleFlags styleFlags, float2 direction, float3 position, float diameter)
+            {
+                if (m_Owner != null) m_Owner.CircleCalls++;
+            }
+        }
+
+        public Buffer GetBuffer(out Unity.Jobs.JobHandle dependencies)
+        {
+            GetBufferCalls++;
+            dependencies = default;
+            return new Buffer(this);
+        }
+
+        public void AddBufferWriter(Unity.Jobs.JobHandle handle) { }
     }
 }
 
@@ -543,12 +623,24 @@ namespace Game.Routes
 {
     public struct Route : IComponentData { }
     public struct SubRoute : IBufferElementData { public Entity m_Route; }
+    public struct RouteWaypoint : IBufferElementData { public Entity m_Waypoint; }
+    public struct Waypoint : IComponentData { public int m_Index; }
+    public struct Segment : IComponentData { public int m_Index; }
+    public struct Position : IComponentData { public float3 m_Position; }
+    public struct Connected : IComponentData { public Entity m_Connected; }
+    public struct Color : IComponentData { public UnityEngine.Color32 m_Color; }
+    public struct WaypointDefinition : IBufferElementData
+    {
+        public float3 m_Position;
+        public Entity m_Connection;
+        public Entity m_Original;
+    }
 }
 
 namespace Game.Zones
 {
     public struct ZoneType { public ushort m_Index; }
-    public struct Block : IComponentData { public int2 m_Size; }
+    public struct Block : IComponentData { public float3 m_Position; public int2 m_Size; }
     public struct Cell : IBufferElementData { public ZoneType m_Zone; public ushort m_State; public short m_Height; }
 }
 
@@ -750,6 +842,8 @@ namespace Game.Tools
         public int m_ParentMesh;
     }
 
+    public struct ColorDefinition : IComponentData { public UnityEngine.Color32 m_Color; }
+
     public struct Hidden : IComponentData { }
 
     public sealed class ToolOutputBarrier
@@ -786,6 +880,7 @@ namespace Game.Prefabs
     }
     [Flags] public enum RoadFlags { None = 0, EnableZoning = 1 }
     public struct RoadData : IComponentData { public RoadFlags m_Flags; }
+    public struct RouteData : IComponentData { }
     public struct TrafficConfigurationData : IComponentData
     {
         public Entity m_CarConnectionNotification;

@@ -121,6 +121,9 @@ namespace UndoLastAction
                     if (em.HasComponent<Vehicle>(orig) || em.HasComponent<Creature>(orig) ||
                         em.HasComponent<MapTile>(orig) || em.HasComponent<District>(orig) ||
                         em.HasComponent<OverlayDistrict>(orig) ||
+                        em.HasComponent<Game.Routes.Route>(orig) ||
+                        em.HasComponent<Game.Routes.Waypoint>(orig) ||
+                        em.HasComponent<Game.Routes.Segment>(orig) ||
                         em.HasComponent<Lane>(orig))
                     {
                         continue;
@@ -182,6 +185,9 @@ namespace UndoLastAction
                         if (em.HasComponent<Vehicle>(orig) || em.HasComponent<Creature>(orig) ||
                             em.HasComponent<MapTile>(orig) || em.HasComponent<District>(orig) ||
                             em.HasComponent<OverlayDistrict>(orig) ||
+                            em.HasComponent<Game.Routes.Route>(orig) ||
+                            em.HasComponent<Game.Routes.Waypoint>(orig) ||
+                            em.HasComponent<Game.Routes.Segment>(orig) ||
                             em.HasComponent<Lane>(orig))
                         {
                             continue;

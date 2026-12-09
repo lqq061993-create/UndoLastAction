@@ -2693,4 +2693,323 @@ internal static partial class HarnessProgram
             Mod.Replay = prevReplay;
         }
     }
+
+    private static Entity MakeRouteEntity(
+        EntityManager em,
+        int routeIdx,
+        Entity routePrefab,
+        UnityEngine.Color32 color,
+        params (int wpIdx, float3 pos, Entity stop)[] waypoints)
+    {
+        Entity route = em.Make(routeIdx);
+        em.AddComponentData(route, new Game.Routes.Route());
+        em.AddComponentData(route, new Game.Prefabs.PrefabRef { m_Prefab = routePrefab });
+        em.AddComponentData(route, new Game.Routes.Color { m_Color = color });
+        var wpBuf = em.AddBuffer<Game.Routes.RouteWaypoint>(route);
+        for (int i = 0; i < waypoints.Length; i++)
+        {
+            Entity wp = em.Make(waypoints[i].wpIdx);
+            em.AddComponentData(wp, new Game.Routes.Waypoint { m_Index = i });
+            em.AddComponentData(wp, new Game.Routes.Position { m_Position = waypoints[i].pos });
+            em.AddComponentData(wp, new Game.Common.Owner { m_Owner = route });
+            if (waypoints[i].stop != Entity.Null)
+            {
+                em.AddComponentData(wp, new Game.Routes.Connected { m_Connected = waypoints[i].stop });
+            }
+            wpBuf.Add(new Game.Routes.RouteWaypoint { m_Waypoint = wp });
+        }
+        return route;
+    }
+
+    private static void ScenarioRouteCreateModifyDeleteUndoRedo()
+    {
+        var em = new EntityManager();
+        var globalUndo = new GlobalUndoManager();
+        var delUndo = new SnapshotReplay();
+        var barrier = new Game.Tools.ToolOutputBarrier();
+        var toolSys = new Game.Tools.ToolSystem { activeTool = new Game.Tools.ToolBaseSystem { toolID = "Route Tool" } };
+        CreateGlobalUndoQueries(em, out var tempQ, out var zoneQ, out _, out var createdQ);
+
+        Entity routePrefab = em.Make(59500);
+        em.AddComponentData(routePrefab, new Game.Prefabs.RouteData());
+        Entity stopPrefab = MakeObjectPrefab(em, 59501);
+        Entity stopA = MakeStaticObject(em, 59510, stopPrefab, new float3(0f, 10f, 0f), building: false);
+        Entity stopB = MakeStaticObject(em, 59511, stopPrefab, new float3(60f, 10f, 0f), building: false);
+        Entity stopC = MakeStaticObject(em, 59512, stopPrefab, new float3(60f, 10f, 60f), building: false);
+        var busBlue = new UnityEngine.Color32(32, 144, 255, 255);
+
+        // 1. Route Create -> Undo emits CreationFlags.Delete Temp -> Redo recreates with closing loop & color
+        Entity route1 = MakeRouteEntity(em, 59520, routePrefab, busBlue,
+            (59521, new float3(0f, 10f, 0f), stopA),
+            (59522, new float3(60f, 10f, 0f), stopB));
+        Entity tempCreate = em.Make(59523);
+        em.AddComponentData(tempCreate, new Game.Tools.Temp { m_Flags = Game.Tools.TempFlags.Create });
+
+        UnityEngine.Time.frameCount = 6000;
+        globalUndo.OnPreApply(em, toolSys, delUndo, tempQ, zoneQ);
+        em.DestroyEntity(tempCreate);
+        em.AddComponentData(route1, new Game.Common.Created());
+        em.AddComponentData(route1, new Game.Common.Applied());
+        globalUndo.OnPostApply(em, createdQ);
+        globalUndo.FlushOpenStroke();
+        em.RemoveComponent<Game.Common.Created>(route1);
+        em.RemoveComponent<Game.Common.Applied>(route1);
+
+        Check(globalUndo.HistoryDepth == 1 && globalUndo.PeekTopTransaction().Kind == GlobalUndoActionKind.Route,
+            "scenario 90A: Route creation recorded as GlobalUndoActionKind.Route");
+
+        Check(globalUndo.StartOrResumeUndo(UndoAssetMask.All, delUndo), "scenario 90A: Undo starts");
+        UnityEngine.Time.frameCount = 6010;
+        barrier.ClearBuffer();
+        globalUndo.TickReplay(em, barrier, null, null, null, null, delUndo, out bool doneA1);
+        Check(!doneA1 && globalUndo.ConsumeTempApplyRequested(),
+            "scenario 90A: Undo emits route delete in Temp mode and requests Frame F+1 ApplyTool");
+        var delDef = ReadEmittedComponents<Game.Tools.CreationDefinition>(barrier.CurrentBuffer);
+        Check(delDef.Count == 1 && delDef[0].m_Original == route1 && (delDef[0].m_Flags & Game.Tools.CreationFlags.Delete) != 0,
+            "scenario 90A: Route Create Undo emits CreationFlags.Delete targeting live route");
+
+        // Simulate ApplyRoutesSystem deleting route1 on Frame F+1, then complete on Frame F+2
+        em.DestroyEntity(route1);
+        UnityEngine.Time.frameCount = 6012;
+        barrier.ClearBuffer();
+        globalUndo.TickReplay(em, barrier, null, null, null, null, delUndo, out bool doneA2);
+        Check(doneA2 && globalUndo.RedoHistoryDepth == 1,
+            "scenario 90A: Route Create Undo completes cleanly and pushes Redo entry");
+
+        // Redo recreates the route with ColorDefinition + closing waypoint[0] duplicate (2 stops -> 3 defs)
+        Check(globalUndo.StartOrResumeRedo(UndoAssetMask.All, delUndo), "scenario 90A: Redo starts");
+        UnityEngine.Time.frameCount = 6020;
+        barrier.ClearBuffer();
+        globalUndo.TickReplay(em, barrier, null, null, null, null, delUndo, out bool doneR1);
+        Check(!doneR1 && globalUndo.ConsumeTempApplyRequested(),
+            "scenario 90A: Route Redo emits recreate Temp definition");
+        var recDef = ReadEmittedComponents<Game.Tools.CreationDefinition>(barrier.CurrentBuffer);
+        var recColor = ReadEmittedComponents<Game.Tools.ColorDefinition>(barrier.CurrentBuffer);
+        var recWpCmd = barrier.CurrentBuffer.Commands.FirstOrDefault(c => c.Type == typeof(Game.Routes.WaypointDefinition));
+        var recWps = recWpCmd?.Value as DynamicBuffer<Game.Routes.WaypointDefinition>;
+        Check(recDef.Count == 1 && recDef[0].m_Original == Entity.Null && recDef[0].m_Prefab == routePrefab &&
+              recColor.Count == 1 && recColor[0].m_Color == busBlue &&
+              recWps != null && recWps.Count == 3 && recWps[0].m_Position.Equals(recWps[2].m_Position),
+            "scenario 90A: Route Redo emits ColorDefinition and closing duplicate waypoint[0] for RouteFlags.Complete");
+
+        // Simulate recreated permanent route landing at ModificationEnd so EntityRemapTable maps route1 -> route1Rebuilt
+        Entity route1Rebuilt = MakeRouteEntity(em, 59530, routePrefab, busBlue,
+            (59531, new float3(0f, 10f, 0f), stopA),
+            (59532, new float3(60f, 10f, 0f), stopB));
+        em.AddComponentData(route1Rebuilt, new Game.Common.Created());
+        var remapQ = em.CreateEntityQuery(ComponentType.ReadOnly<Game.Common.Created>(), ComponentType.ReadOnly<Game.Prefabs.PrefabRef>());
+        globalUndo.Remaps.Observe(em, remapQ, 6021);
+        globalUndo.Remaps.Observe(em, remapQ, 6025);
+        Check(globalUndo.Remaps.Resolve(em, route1, routePrefab) == route1Rebuilt,
+            "scenario 90A: EntityRemapTable maps deleted route to recreated permanent route via ExpectRoute");
+        em.RemoveComponent<Game.Common.Created>(route1Rebuilt);
+
+        UnityEngine.Time.frameCount = 6026;
+        barrier.ClearBuffer();
+        globalUndo.TickReplay(em, barrier, null, null, null, null, delUndo, out bool doneR2);
+        Check(doneR2, "scenario 90A: Route Redo completes");
+
+        // 2. Route Modify (add stopC) -> Undo restores 2 stops -> Redo restores 3 stops
+        Entity tempMod = em.Make(59540);
+        em.AddComponentData(tempMod, new Game.Tools.Temp { m_Original = route1Rebuilt, m_Flags = Game.Tools.TempFlags.Modify });
+        UnityEngine.Time.frameCount = 6040;
+        globalUndo.OnPreApply(em, toolSys, delUndo, tempQ, zoneQ);
+        // Simulate adding stopC
+        Entity wpC = em.Make(59533);
+        em.AddComponentData(wpC, new Game.Routes.Waypoint { m_Index = 2 });
+        em.AddComponentData(wpC, new Game.Routes.Position { m_Position = new float3(60f, 10f, 60f) });
+        em.AddComponentData(wpC, new Game.Common.Owner { m_Owner = route1Rebuilt });
+        em.AddComponentData(wpC, new Game.Routes.Connected { m_Connected = stopC });
+        em.GetBuffer<Game.Routes.RouteWaypoint>(route1Rebuilt).Add(new Game.Routes.RouteWaypoint { m_Waypoint = wpC });
+        em.DestroyEntity(tempMod);
+        globalUndo.OnPostApply(em, createdQ);
+        globalUndo.FlushOpenStroke();
+
+        Check(globalUndo.PeekTopTransaction().RouteChanges.Count == 1 &&
+              globalUndo.PeekTopTransaction().RouteChanges[0].Mode == RouteChangeMode.Modify &&
+              globalUndo.PeekTopTransaction().RouteChanges[0].TargetWaypoints.Length == 2 &&
+              globalUndo.PeekTopTransaction().RouteChanges[0].ExpectedWaypoints.Length == 3,
+            "scenario 90B: Route Modify captures 2-stop before and 3-stop after waypoints");
+
+        Check(globalUndo.StartOrResumeUndo(UndoAssetMask.All, delUndo), "scenario 90B: Modify Undo starts");
+        UnityEngine.Time.frameCount = 6050;
+        barrier.ClearBuffer();
+        globalUndo.TickReplay(em, barrier, null, null, null, null, delUndo, out bool doneM1);
+        var modDef = ReadEmittedComponents<Game.Tools.CreationDefinition>(barrier.CurrentBuffer);
+        var modWpCmd = barrier.CurrentBuffer.Commands.FirstOrDefault(c => c.Type == typeof(Game.Routes.WaypointDefinition));
+        var modWps = modWpCmd?.Value as DynamicBuffer<Game.Routes.WaypointDefinition>;
+        Check(!doneM1 && globalUndo.ConsumeTempApplyRequested() &&
+              modDef.Count == 1 && modDef[0].m_Original == route1Rebuilt &&
+              modWps != null && modWps.Count == 2 && modWps[0].m_Connection == stopA && modWps[1].m_Connection == stopB,
+            "scenario 90B: Route Modify Undo emits 2-stop WaypointDefinition (no closing duplicate) targeting existing route");
+    }
+
+    private static void ScenarioRouteDemolishedStopDegradationAndToggle()
+    {
+        bool origTrackRoutes = Mod.Settings.UndoTrackRoutes;
+        try
+        {
+            var em = new EntityManager();
+            var globalUndo = new GlobalUndoManager();
+            var delUndo = new SnapshotReplay();
+            var barrier = new Game.Tools.ToolOutputBarrier();
+            var toolSys = new Game.Tools.ToolSystem { activeTool = new Game.Tools.ToolBaseSystem { toolID = "Bulldoze Tool" } };
+            CreateGlobalUndoQueries(em, out var tempQ, out var zoneQ, out _, out var createdQ);
+
+            Entity routePrefab = em.Make(59600);
+            em.AddComponentData(routePrefab, new Game.Prefabs.RouteData());
+            Entity stopPrefab = MakeObjectPrefab(em, 59601);
+            Entity stop1 = MakeStaticObject(em, 59610, stopPrefab, new float3(0f, 10f, 0f), building: false);
+            Entity stop2 = MakeStaticObject(em, 59611, stopPrefab, new float3(40f, 10f, 0f), building: false);
+            Entity stop3 = MakeStaticObject(em, 59612, stopPrefab, new float3(80f, 10f, 0f), building: false);
+
+            // 1. Delete 3-stop route -> demolish stop2 -> Undo degrades cleanly to 2 surviving stops
+            Entity route = MakeRouteEntity(em, 59620, routePrefab, new UnityEngine.Color32(255, 80, 80, 255),
+                (59621, new float3(0f, 10f, 0f), stop1),
+                (59622, new float3(40f, 10f, 0f), stop2),
+                (59623, new float3(80f, 10f, 0f), stop3));
+            Entity tempDel = em.Make(59624);
+            em.AddComponentData(tempDel, new Game.Tools.Temp { m_Original = route, m_Flags = Game.Tools.TempFlags.Delete });
+
+            UnityEngine.Time.frameCount = 6100;
+            globalUndo.OnPreApply(em, toolSys, delUndo, tempQ, zoneQ);
+            em.DestroyEntity(tempDel);
+            em.DestroyEntity(route);
+            globalUndo.OnPostApply(em, createdQ);
+            globalUndo.FlushOpenStroke();
+            Check(globalUndo.HistoryDepth == 1 && globalUndo.PeekTopTransaction().RouteChanges[0].Mode == RouteChangeMode.Delete,
+                "scenario 91: Bulldozing a route captures RouteChangeMode.Delete");
+
+            // Demolish middle stop2 before Undo
+            em.DestroyEntity(stop2);
+            Check(globalUndo.StartOrResumeUndo(UndoAssetMask.All, delUndo), "scenario 91: Undo starts after stop2 demolished");
+            UnityEngine.Time.frameCount = 6110;
+            barrier.ClearBuffer();
+            globalUndo.TickReplay(em, barrier, null, null, null, null, delUndo, out _);
+            var wpCmd = barrier.CurrentBuffer.Commands.FirstOrDefault(c => c.Type == typeof(Game.Routes.WaypointDefinition));
+            var wps = wpCmd?.Value as DynamicBuffer<Game.Routes.WaypointDefinition>;
+            Check(wps != null && wps.Count == 3 && wps[0].m_Connection == stop1 && wps[1].m_Connection == stop3 && wps[2].m_Connection == stop1,
+                "scenario 91: demolished intermediate stop is skipped gracefully and remaining 2 stops form valid closed loop");
+
+            // Finish replay
+            UnityEngine.Time.frameCount = 6112;
+            globalUndo.TickReplay(em, barrier, null, null, null, null, delUndo, out _);
+
+            // 2. UndoTrackRoutes = false suppresses route capture
+            Mod.Settings.UndoTrackRoutes = false;
+            toolSys.activeTool.toolID = "Route Tool";
+            Entity routeIgnored = MakeRouteEntity(em, 59630, routePrefab, new UnityEngine.Color32(10, 200, 10, 255),
+                (59631, new float3(0f, 10f, 0f), stop1),
+                (59632, new float3(80f, 10f, 0f), stop3));
+            Entity tempCreate2 = em.Make(59633);
+            em.AddComponentData(tempCreate2, new Game.Tools.Temp { m_Flags = Game.Tools.TempFlags.Create });
+            UnityEngine.Time.frameCount = 6120;
+            globalUndo.OnPreApply(em, toolSys, delUndo, tempQ, zoneQ);
+            em.DestroyEntity(tempCreate2);
+            em.AddComponentData(routeIgnored, new Game.Common.Created());
+            em.AddComponentData(routeIgnored, new Game.Common.Applied());
+            globalUndo.OnPostApply(em, createdQ);
+            globalUndo.FlushOpenStroke();
+            Check(globalUndo.HistoryDepth == 0,
+                "scenario 91: UndoTrackRoutes = false prevents route capture");
+        }
+        finally
+        {
+            Mod.Settings.UndoTrackRoutes = origTrackRoutes;
+        }
+    }
+
+    private static void ScenarioHistoryBoundsCameraJumpAndZeroCostOverlay()
+    {
+        bool prevRuntime = Mod.RuntimeActive;
+        bool prevOverlay = Mod.Settings.EnableHistoryPreviewOverlay;
+        var prevReplay = Mod.Replay;
+        try
+        {
+            Mod.RuntimeActive = true;
+            Mod.Settings.EnableHistoryPreviewOverlay = false;
+
+            var world = new World();
+            var em = world.EntityManager;
+            var tools = world.GetOrCreateSystemManaged<Game.Tools.ToolSystem>();
+            tools.activeTool = new Game.Tools.ToolBaseSystem { toolID = "Object Tool" };
+            tools.actionMode = Game.GameMode.Game;
+
+            var camController = new Game.CameraController { controllerEnabled = true, pivot = new UnityEngine.Vector3(0f, 0f, 0f) };
+            var camSys = world.GetOrCreateSystemManaged<Game.Rendering.CameraUpdateSystem>();
+            camSys.activeCameraController = camController;
+
+            var overlayRender = world.GetOrCreateSystemManaged<Game.Rendering.OverlayRenderSystem>();
+            var replaySys = world.GetOrCreateSystemManaged<UndoReplaySystem>();
+            var overlaySys = world.GetOrCreateSystemManaged<UndoPreviewOverlaySystem>();
+            replaySys.CreateForTest();
+            overlaySys.CreateForTest();
+
+            // Record a multi-object Build step spanning (100, 15, 200) .. (140, 25, 280)
+            CreateGlobalUndoQueries(em, out var tempQ, out var zoneQ, out _, out var createdQ);
+            Entity bldPrefab = MakeObjectPrefab(em, 59700);
+            Entity b1 = MakeStaticObject(em, 59710, bldPrefab, new float3(100f, 15f, 200f), building: true);
+            Entity b2 = MakeStaticObject(em, 59711, bldPrefab, new float3(140f, 25f, 280f), building: true);
+            Entity t1 = MakeStaticObject(em, 59712, bldPrefab, new float3(100f, 15f, 200f), building: true);
+            em.AddComponentData(t1, new Game.Tools.Temp { m_Flags = Game.Tools.TempFlags.Create });
+
+            UnityEngine.Time.frameCount = 6200;
+            replaySys.History.OnPreApply(em, tools, replaySys.Snapshots, tempQ, zoneQ);
+            em.DestroyEntity(t1);
+            em.AddComponentData(b1, new Game.Common.Created());
+            em.AddComponentData(b1, new Game.Common.Applied());
+            em.AddComponentData(b2, new Game.Common.Created());
+            em.AddComponentData(b2, new Game.Common.Applied());
+            replaySys.History.OnPostApply(em, createdQ);
+            replaySys.History.FlushOpenStroke();
+
+            var topTx = replaySys.History.PeekTopTransaction();
+            Check(topTx != null && topTx.Bounds.HasBounds &&
+                  math.distance(topTx.Bounds.FocusPoint, new float3(120f, 20f, 240f)) < 1e-3f &&
+                  topTx.Bounds.SamplePoints != null && topTx.Bounds.SamplePoints.Length == 2,
+                "scenario 92: ActionBounds computes exact Min/Max/FocusPoint and SamplePoints on finalize");
+
+            // Camera jump focuses active gameplay CameraController.pivot
+            Check(replaySys.FocusHistoryStep(topTx.StepId) &&
+                  math.abs(camController.pivot.x - 120f) < 1e-3f &&
+                  math.abs(camController.pivot.y - 20f) < 1e-3f &&
+                  math.abs(camController.pivot.z - 240f) < 1e-3f,
+                "scenario 92: FocusHistoryStep moves active gameplay CameraController.pivot to FocusPoint");
+
+            // Disabled gameplay camera (e.g. cinematic mode) is untouched
+            camController.controllerEnabled = false;
+            camController.pivot = new UnityEngine.Vector3(1f, 2f, 3f);
+            Check(!replaySys.FocusHistoryStep(topTx.StepId) && math.abs(camController.pivot.x - 1f) < 1e-3f,
+                "scenario 92: FocusHistoryStep does not hijack disabled/cinematic camera");
+
+            // Overlay preview OFF by default -> ZERO OverlayRenderSystem.GetBuffer calls even while hovered
+            replaySys.SetHoveredHistoryStep(topTx.StepId);
+            overlayRender.ResetCounters();
+            overlaySys.UpdateForTest();
+            Check(overlayRender.GetBufferCalls == 0 && overlayRender.DashedLineCalls == 0 && overlayRender.CircleCalls == 0,
+                "scenario 92: EnableHistoryPreviewOverlay=false incurs zero OverlayRenderSystem calls");
+
+            // Overlay preview ON + hovered -> draws 4 dashed lines + 1 center circle + 2 sample circles = 3 circles
+            Mod.Settings.EnableHistoryPreviewOverlay = true;
+            overlayRender.ResetCounters();
+            overlaySys.UpdateForTest();
+            Check(overlayRender.GetBufferCalls == 1 && overlayRender.DashedLineCalls == 4 && overlayRender.CircleCalls == 3,
+                "scenario 92: EnableHistoryPreviewOverlay=true renders dashed bounds box, center ring, and sample dots");
+
+            // Hover cleared (-1) -> back to zero calls
+            replaySys.SetHoveredHistoryStep(-1);
+            overlayRender.ResetCounters();
+            overlaySys.UpdateForTest();
+            Check(overlayRender.GetBufferCalls == 0,
+                "scenario 92: clearing hovered step returns PreviewOverlaySystem to zero work");
+
+            replaySys.DestroyForTest();
+        }
+        finally
+        {
+            Mod.Settings.EnableHistoryPreviewOverlay = prevOverlay;
+            Mod.RuntimeActive = prevRuntime;
+            Mod.Replay = prevReplay;
+        }
+    }
 }

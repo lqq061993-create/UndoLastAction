@@ -217,15 +217,42 @@ internal static class PolicyTests
             "Bindings are isolated to this mod and expose terrain, relocate, district tracking and Redo state.");
         Check(hud.Contains("GlobalUndoTrackTerrain") && hud.Contains("GlobalUndoTrackRelocate") &&
             hud.Contains("GlobalUndoTrackAreaDistrict") && hud.Contains("globalUndo.trackRelocate") &&
-            hud.Contains("globalUndo.trackAreaDistrict") && hud.Contains("entry.tiles") &&
-            hud.Contains("entry.relocates") && hud.Contains("entry.districts") &&
+            hud.Contains("globalUndo.trackAreaDistrict") && hud.Contains("globalUndo.trackRoutes") &&
+            hud.Contains("entry.tiles") && hud.Contains("entry.relocates") && hud.Contains("entry.districts") &&
+            hud.Contains("entry.routes") && hud.Contains("entry.hasBounds") &&
+            hud.Contains("focusHistoryStep") && hud.Contains("hoverHistoryStep") &&
             hud.Contains("GlobalRedoBtn") && hud.Contains("redoLastAction"),
-            "Global undo HUD exposes relocate/district tracking, Redo button, and reads serialized counts.");
+            "Global undo HUD exposes relocate/district/route tracking, bounds focus/hover, Redo button, and reads serialized counts.");
         Check(entry.Contains("append(\"GameTopLeft\"") && entry.Contains("append(\"Game\"") &&
             !entry.Contains("extend("), "UI mounts only the independent HUD.");
         Check(ui.Contains("Creation requests submitted") && ui.Contains("UndoStalled") &&
             ui.Contains("UndoRoadConflict") && ui.Contains("Not captured") && ui.Contains("Skipped"),
             "The UI distinguishes submission, missing records, skipped records, conflicts and timeouts.");
+
+        // Milestone 3 policy checks: Route tracking, phase planning, JSON serialization, and preview overlay default OFF
+        var routeOpts = GlobalUndoTrackOptions.AllEnabled;
+        Check(GlobalUndoPolicy.IsRouteToolId("Route Tool") && !GlobalUndoPolicy.IsRouteToolId("Object Tool"),
+            "IsRouteToolId matches Route Tool cleanly.");
+        Check(GlobalUndoPolicy.ClassifyActionKind("Route Tool", false, false, false, false, false, false, false, false, hasRoute: true) == GlobalUndoActionKind.Route,
+            "Pure route edit classifies as GlobalUndoActionKind.Route.");
+        Check(GlobalUndoPolicy.IsKindTracked(in routeOpts, GlobalUndoActionKind.Route),
+            "Route kind is tracked when TrackRoutes is true.");
+        routeOpts.TrackRoutes = false;
+        Check(!GlobalUndoPolicy.IsKindTracked(in routeOpts, GlobalUndoActionKind.Route),
+            "Route kind is suppressed when TrackRoutes is false.");
+        var routePhases = GlobalUndoPolicy.PlanExecutionPhases(false, true, false, true, false, false, hasRoutes: true);
+        Check(routePhases.IndexOf(GlobalUndoExecutionPhase.RestoringDeleted) >= 0 &&
+              routePhases.IndexOf(GlobalUndoExecutionPhase.RestoringRoutes) > routePhases.IndexOf(GlobalUndoExecutionPhase.RestoringDeleted),
+            "RestoringRoutes executes after RestoringDeleted so rebuilt transit stops exist first.");
+        string routeJson = GlobalUndoPolicy.SerializeHistoryJson(new[]
+        {
+            new GlobalUndoStepSummary { StepId = 7, Kind = GlobalUndoActionKind.Route, ToolId = "Route Tool", ItemCount = 1, RouteCount = 1, HasBounds = true }
+        });
+        Check(routeJson.Contains("\"kind\":\"route\"") && routeJson.Contains("\"routes\":1") && routeJson.Contains("\"hasBounds\":true"),
+            "SerializeHistoryJson emits route kind, route count, and hasBounds flag.");
+        var defaultSettings = new Settings(null);
+        Check(defaultSettings.UndoTrackRoutes && !defaultSettings.EnableHistoryPreviewOverlay,
+            "Settings defaults enable UndoTrackRoutes and keep EnableHistoryPreviewOverlay off by default.");
     }
 }
 
