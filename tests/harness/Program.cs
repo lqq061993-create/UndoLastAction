@@ -113,9 +113,15 @@ internal static partial class HarnessProgram
         Run("scenario 73 (distant SubNet buildings batch in one frame and Stage 2 refresh chunks >48 buildings without drops)", ScenarioDistantSubNetBuildingsBatchAndChunkedRefresh);
         Run("scenario 74 (TryFindLiveNetNodeNear filters incompatible net layers and EmitNetRecord drops speculative wide snaps instead of rejecting roads)", ScenarioNetNodeLayerFilterAndWideFallbackSafety);
         Run("scenario 75 (road split with NodeReductionSystem endpoint shift reconciles cleanly and stretches split half back in-place)", ScenarioRoadSplitWithMovedEndpointReconcilesInPlace);
+        Run("scenario 76 (Object brush multi-frame drag coalesces when enabled and splits when disabled)", ScenarioObjectBrushCoalescing);
+        Run("scenario 77 (UpgradeTool multi-frame drag keeps First-Write-Wins pre-state and refreshes expected state)", ScenarioUpgradeDragCoalescingFirstWriteWins);
+        Run("scenario 78 (Build + InPlaceNet Undo -> Redo -> Undo round-trip)", ScenarioBuildAndInPlaceNetUndoRedoRoundTrip);
+        Run("scenario 79 (Bulldoze and BulkDelete Undo -> Redo -> Undo round-trip via EntityRemapTable)", ScenarioBulldozeAndBulkDeleteRedoRoundTrip);
+        Run("scenario 80 (Zone and Terrain Undo -> Redo -> Undo round-trip)", ScenarioZoneAndTerrainUndoRedoRoundTrip);
+        Run("scenario 81 (Redo invalidation on new edit, conflict/stop abort safety, and EnableRedo=false guard)", ScenarioRedoInvalidationAndSafetyGuards);
 
         Console.WriteLine(s_Failures == 0
-            ? "Undo harness: 75 scenarios, " + s_Checks + " checks passed"
+            ? "Undo harness: 81 scenarios, " + s_Checks + " checks passed"
             : "Undo harness: " + s_Failures + " of " + s_Checks + " checks failed");
         return s_Failures == 0 ? 0 : 1;
     }

@@ -1194,6 +1194,7 @@ namespace UndoLastAction
 
             rec = new UndoAreaRecord
             {
+                Original = entity,
                 Prefab = prefab,
                 Nodes = nodes,
                 HasSurfaceLayer = hasSurfaceLayer,

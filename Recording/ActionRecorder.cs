@@ -32,6 +32,8 @@ namespace UndoLastAction
     {
         private readonly GlobalUndoHistoryStack<GlobalUndoTransaction> m_History =
             new GlobalUndoHistoryStack<GlobalUndoTransaction>(GlobalUndoPolicy.DefaultHistoryDepth, TerrainTileLogic.DefaultMemoryBudgetBytes);
+        private readonly GlobalUndoHistoryStack<GlobalUndoTransaction> m_RedoStack =
+            new GlobalUndoHistoryStack<GlobalUndoTransaction>(GlobalUndoPolicy.DefaultHistoryDepth, TerrainTileLogic.DefaultMemoryBudgetBytes);
         private readonly StrokeCoalescerState m_Coalescer = new StrokeCoalescerState();
 
         private readonly EntityRemapTable m_EntityRemaps = new EntityRemapTable();
@@ -63,6 +65,7 @@ namespace UndoLastAction
                 TrackUpgrade = s.UndoTrackUpgrade,
                 TrackZone = s.UndoTrackZone,
                 TrackTerrain = s.UndoTrackTerrain,
+                CoalesceBrushStrokes = s.CoalesceBrushStrokes,
             };
         }
 
@@ -71,14 +74,22 @@ namespace UndoLastAction
             int limit = Mod.Settings != null
                 ? GlobalUndoPolicy.ClampHistoryDepth(Mod.Settings.MaxUndoHistorySteps)
                 : GlobalUndoPolicy.DefaultHistoryDepth;
+            bool changed = false;
             if (m_History.MaxDepth != limit)
             {
                 int prevCount = m_History.Count;
                 m_History.SetMaxDepth(limit);
-                if (m_History.Count != prevCount)
-                {
-                    MarkHistoryChanged();
-                }
+                if (m_History.Count != prevCount) changed = true;
+            }
+            if (m_RedoStack.MaxDepth != limit)
+            {
+                int prevRedo = m_RedoStack.Count;
+                m_RedoStack.SetMaxDepth(limit);
+                if (m_RedoStack.Count != prevRedo) changed = true;
+            }
+            if (changed)
+            {
+                MarkHistoryChanged();
             }
         }
 
@@ -92,6 +103,7 @@ namespace UndoLastAction
             m_PreApplyFrame = -1;
             m_Coalescer.Reset();
             m_History.Clear();
+            m_RedoStack.Clear();
             m_PostApplyFrame = -1;
             m_EntityRemaps.Clear();
             m_PendingInPlaceRefreshNetPositions.Clear();
@@ -158,6 +170,8 @@ namespace UndoLastAction
             m_CaptureFailedCount = 0;
             ClearFinishedNotice();
             m_History.Push(tx);
+            // Standard editor semantics: any new player action invalidates the Redo stack.
+            m_RedoStack.Clear();
             RefreshIdleNotice();
             MarkHistoryChanged();
         }
@@ -191,6 +205,7 @@ namespace UndoLastAction
         }
 
         internal GlobalUndoTransaction PeekTopTransaction() => m_History.Peek();
+        internal GlobalUndoTransaction PeekTopRedoTransaction() => m_RedoStack.Peek();
 
         private static GlobalUndoActionKind ClassifyTransactionKind(GlobalUndoTransaction tx)
         {
@@ -315,7 +330,8 @@ namespace UndoLastAction
 
             int frame = UnityEngine.Time.frameCount;
             bool isBrushing = activeTool.brushing;
-            if (!m_Coalescer.ShouldCoalesce(toolId, isBrushing, frame))
+            bool canCoalesce = GlobalUndoPolicy.CanCoalesceStroke(toolId, isBrushing, opts.CoalesceBrushStrokes);
+            if (!canCoalesce || !m_Coalescer.ShouldCoalesce(toolId, isBrushing, frame))
             {
                 FlushOpenStroke();
             }
@@ -445,17 +461,47 @@ namespace UndoLastAction
                 return false;
             }
 
-            if (top.IsBulkDelete)
+            if (top.IsBulkDelete && top.DeletedSnapshot != null)
             {
-                return top.DeletedSnapshot != null && top.DeletedSnapshot.Counts.GetFilteredSum(currentBulkMask) > 0;
+                return top.DeletedSnapshot.Counts.GetFilteredSum(currentBulkMask) > 0;
             }
 
             return top.HasAnyPayload;
         }
 
-        public GlobalUndoUiState GetGlobalUiState(ToolSystem toolSystem)
+        public bool CanRedo(UndoAssetMask currentBulkMask)
+        {
+            if (Mod.Settings != null && !Mod.Settings.EnableRedo)
+            {
+                return false;
+            }
+            if (IsPaused)
+            {
+                return m_ActiveIsRedo;
+            }
+            if (m_ActiveTx != null)
+            {
+                return false;
+            }
+
+            GlobalUndoTransaction top = m_RedoStack.Peek();
+            if (top == null)
+            {
+                return false;
+            }
+
+            if (top.IsBulkDelete && top.DeletedSnapshot != null)
+            {
+                return top.DeletedSnapshot.Counts.GetFilteredSum(currentBulkMask) > 0;
+            }
+
+            return top.HasAnyPayload;
+        }
+
+        public GlobalUndoUiState GetGlobalUiState(ToolSystem toolSystem, UndoAssetMask currentBulkMask = UndoAssetMask.All)
         {
             GlobalUndoTrackOptions opts = ReadTrackOptions();
+            bool redoEnabled = Mod.Settings == null || Mod.Settings.EnableRedo;
             ToolBaseSystem activeTool = toolSystem?.activeTool;
             string activeToolId = activeTool?.toolID ?? string.Empty;
             string activeToolType = activeTool != null ? (activeTool.GetType().FullName ?? activeTool.GetType().Name) : string.Empty;
@@ -478,9 +524,14 @@ namespace UndoLastAction
             }
 
             GlobalUndoTransaction top = m_History.Peek();
+            GlobalUndoTransaction redoTop = m_RedoStack.Peek();
             return new GlobalUndoUiState
             {
                 GlobalUndoEnabled = opts.Enabled,
+                RedoEnabled = redoEnabled,
+                CoalesceBrushStrokes = opts.CoalesceBrushStrokes,
+                CanRedo = CanRedo(currentBulkMask),
+                ActiveIsRedo = m_ActiveTx != null && m_ActiveIsRedo,
                 TrackBuild = opts.TrackBuild,
                 TrackBulldoze = opts.TrackBulldoze,
                 TrackUpgrade = opts.TrackUpgrade,
@@ -492,7 +543,10 @@ namespace UndoLastAction
                 TopStepKind = top != null ? GlobalUndoPolicy.FormatActionKindCode(top.Kind) : "none",
                 TopStepCount = top != null ? top.TotalItemCount : 0,
                 HistoryDepth = m_History.Count,
-                TerrainMemoryKB = (int)(m_History.TotalTerrainBytes / 1024L),
+                RedoHistoryDepth = m_RedoStack.Count,
+                RedoTopStepKind = redoTop != null ? GlobalUndoPolicy.FormatActionKindCode(redoTop.Kind) : "none",
+                RedoTopStepCount = redoTop != null ? redoTop.TotalItemCount : 0,
+                TerrainMemoryKB = (int)((m_History.TotalTerrainBytes + m_RedoStack.TotalTerrainBytes) / 1024L),
                 HistoryRevision = m_HistoryRevision,
                 HistoryJson = m_CachedHistoryJson,
             };

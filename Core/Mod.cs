@@ -34,6 +34,10 @@ namespace UndoLastAction
 
             RuntimeActive = true;
             updateSystem.UpdateAt<UndoReplaySystem>(SystemUpdatePhase.ToolUpdate);
+            if (Compatibility.CanReplay)
+            {
+                updateSystem.UpdateAt<UndoRemapObserveSystem>(SystemUpdatePhase.ModificationEnd);
+            }
             if (Compatibility.CanCapture)
             {
                 updateSystem.UpdateAt<UndoPreApplySystem>(SystemUpdatePhase.ApplyTool);

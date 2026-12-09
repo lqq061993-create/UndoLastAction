@@ -44,6 +44,7 @@ namespace UndoLastAction
         public bool TrackUpgrade;
         public bool TrackZone;
         public bool TrackTerrain;
+        public bool CoalesceBrushStrokes;
 
         public static GlobalUndoTrackOptions AllEnabled => new GlobalUndoTrackOptions
         {
@@ -53,6 +54,7 @@ namespace UndoLastAction
             TrackUpgrade = true,
             TrackZone = true,
             TrackTerrain = true,
+            CoalesceBrushStrokes = true,
         };
 
         public bool AnyCategoryEnabled =>
@@ -64,7 +66,8 @@ namespace UndoLastAction
             TrackBulldoze == other.TrackBulldoze &&
             TrackUpgrade == other.TrackUpgrade &&
             TrackZone == other.TrackZone &&
-            TrackTerrain == other.TrackTerrain;
+            TrackTerrain == other.TrackTerrain &&
+            CoalesceBrushStrokes == other.CoalesceBrushStrokes;
 
         public override bool Equals(object obj) => obj is GlobalUndoTrackOptions other && Equals(other);
 
@@ -77,6 +80,7 @@ namespace UndoLastAction
             if (TrackUpgrade) mask |= 8;
             if (TrackZone) mask |= 16;
             if (TrackTerrain) mask |= 32;
+            if (CoalesceBrushStrokes) mask |= 64;
             return mask;
         }
 
@@ -271,6 +275,23 @@ namespace UndoLastAction
         {
             return !string.IsNullOrEmpty(toolId) &&
                    toolId.IndexOf("Upgrade", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        public static bool CanCoalesceStroke(string toolId, bool isBrushing, bool coalesceBrushStrokes)
+        {
+            if (IsTerrainToolId(toolId) || IsZoneToolId(toolId))
+            {
+                return true;
+            }
+            if (!coalesceBrushStrokes)
+            {
+                return false;
+            }
+            if (isBrushing || IsUpgradeToolId(toolId))
+            {
+                return true;
+            }
+            return false;
         }
 
         public static GlobalUndoActionKind ClassifyActionKind(

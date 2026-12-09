@@ -49,11 +49,14 @@ namespace UndoLastAction
             Game.Objects.SearchSystem objSearch,
             Game.Net.SearchSystem netSearch,
             TerrainPatchData patch,
+            bool captureInverse,
+            out TerrainPatchData inversePatch,
             out int restored,
             out int skipped)
         {
             restored = 0;
             skipped = 0;
+            inversePatch = null;
 
             if (patch == null || patch.TileCount == 0 || terrainSystem == null || terrainSystem.heightmap == null)
             {
@@ -62,6 +65,7 @@ namespace UndoLastAction
             }
 
             List<TerrainCopyBatch> batches = null;
+            TerrainPatchData sampledInverse = null;
             bool readerAcquired = false;
             try
             {
@@ -78,6 +82,22 @@ namespace UndoLastAction
 
                 int resX = hData.resolution.x;
                 NativeArray<ushort> liveHeights = hData.heights;
+                if (captureInverse)
+                {
+                    sampledInverse = new TerrainPatchData(patch.ResolutionX, patch.ResolutionZ);
+                    if (patch.HasBounds)
+                    {
+                        sampledInverse.ExpandWorldBounds(patch.BoundsMinX, patch.BoundsMinZ, patch.BoundsMaxX, patch.BoundsMaxZ);
+                    }
+                    foreach (TerrainTileKey key in patch.Tiles.Keys)
+                    {
+                        sampledInverse.TryCaptureTileFromSampler(
+                            key,
+                            (px, pz) => liveHeights[pz * resX + px],
+                            TerrainTileLogic.DefaultMemoryBudgetBytes);
+                    }
+                    sampledInverse.Truncated = patch.Truncated;
+                }
                 batches = patch.BuildCopyBatches((px, pz) => liveHeights[pz * resX + px]);
             }
             finally
@@ -150,6 +170,10 @@ namespace UndoLastAction
                 MarkTerrainOverlapsUpdated(em, ecb, objSearch, netSearch, patch);
             }
 
+            if (captureInverse && sampledInverse != null && sampledInverse.TileCount > 0)
+            {
+                inversePatch = sampledInverse;
+            }
             restored = patch.TileCount;
         }
 

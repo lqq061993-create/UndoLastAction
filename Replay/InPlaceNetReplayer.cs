@@ -14,6 +14,29 @@ namespace UndoLastAction
 {
     internal sealed partial class GlobalUndoManager
     {
+        private static void RefreshInPlaceExpectedState(EntityManager em, GlobalUndoTransaction tx, Entity entity)
+        {
+            if (tx == null || !tx.InPlaceNetPatches.TryGetValue(entity, out InPlaceNetRecord patch))
+            {
+                return;
+            }
+            if (!TryBuildNetRecord(em, entity, out InPlaceNetRecord after))
+            {
+                return;
+            }
+            Entity node = patch.MoveNodeEntity != Entity.Null ? patch.MoveNodeEntity : after.IsNode ? patch.Entity : Entity.Null;
+            var expected = new InPlaceNetExpectedState
+            {
+                EntityState = after,
+                Neighbors = ReadLiveNeighborEdges(em, node),
+            };
+            if (patch.MoveNodeEntity != Entity.Null)
+            {
+                TryBuildNetRecord(em, patch.MoveNodeEntity, out expected.MovedNodeState);
+            }
+            tx.InPlaceNetExpected[patch.Entity] = expected;
+        }
+
         private static void RecordInPlacePatch(EntityManager em, GlobalUndoTransaction tx, in InPlaceNetRecord patch)
         {
             tx.InPlaceNetPatches[patch.Entity] = patch;
@@ -156,6 +179,8 @@ namespace UndoLastAction
             EntityManager em,
             EntityCommandBuffer ecb,
             GlobalUndoTransaction tx,
+            GlobalUndoTransaction inverseTx,
+            SnapshotReplay deletionUndo,
             EntityRemapTable remaps,
             List<Entity> awaitingDeletion,
             List<float3> refreshNetPositions,
@@ -200,6 +225,11 @@ namespace UndoLastAction
             if (liveRoots.Count == 0) return;
 
             DeletionPlan plan = Cascade.Plan(em, liveRoots);
+            if (inverseTx != null && deletionUndo != null)
+            {
+                inverseTx.DeletedSnapshot = deletionUndo.MergeIntoDetachedSnapshot(
+                    em, inverseTx.DeletedSnapshot, plan, null);
+            }
             Cascade.Submit(em, ecb, plan, out _);
             awaitingDeletion.AddRange(plan.Submitted);
 
@@ -237,6 +267,7 @@ namespace UndoLastAction
                         Bezier4x3 c = em.GetComponentData<Curve>(target).m_Bezier;
                         refreshNetPositions.Add(0.125f * c.a + 0.375f * c.b + 0.375f * c.c + 0.125f * c.d);
                     }
+                    inverseTx?.PreservedSplitRefreshTargets.Add(target);
                 }
             }
 
@@ -251,6 +282,7 @@ namespace UndoLastAction
             EntityManager em,
             EntityCommandBuffer ecb,
             GlobalUndoTransaction tx,
+            GlobalUndoTransaction inverseTx,
             List<float3> restoredRoadMidpoints,
             out int restored,
             out int skipped)
@@ -269,10 +301,68 @@ namespace UndoLastAction
                     continue;
                 }
 
+                InPlaceNetRecord inverseBefore = default;
+                bool hasInverseBefore = inverseTx != null && TryBuildNetRecord(em, e, out inverseBefore);
+                InPlaceNetRecord inverseMoveNodeBefore = default;
+                bool hasInverseMoveNodeBefore = hasInverseBefore && rec.MoveNodeEntity != Entity.Null &&
+                                                TryBuildNetRecord(em, rec.MoveNodeEntity, out inverseMoveNodeBefore);
+
                 if (rec.MoveNodeEntity != Entity.Null && !TryRelocateCombineFarNode(em, ecb, e, rec, toUpdate))
                 {
                     skipped++;
                     continue;
+                }
+
+                if (hasInverseBefore)
+                {
+                    inverseBefore.IsIncidentalBuildAdjustment = rec.IsIncidentalBuildAdjustment;
+                    if (hasInverseMoveNodeBefore)
+                    {
+                        inverseBefore.MoveNodeEntity = rec.MoveNodeEntity;
+                        inverseBefore.TargetNodePosition = inverseMoveNodeBefore.NodePosition;
+                        inverseBefore.TargetNodeRotation = inverseMoveNodeBefore.NodeRotation;
+                        inverseBefore.TargetNodeHasElevation = inverseMoveNodeBefore.HasElevation;
+                        inverseBefore.TargetNodeElevation = inverseMoveNodeBefore.Elevation;
+                        inverseBefore.TargetNodeHasUpgraded = inverseMoveNodeBefore.HasUpgraded;
+                        inverseBefore.TargetNodeUpgradedFlags = inverseMoveNodeBefore.UpgradedFlags;
+                        inverseBefore.TargetNodePrefab = inverseMoveNodeBefore.Prefab;
+                        inverseBefore.RequireSingleConnectedEdge = rec.RequireSingleConnectedEdge;
+                    }
+                    inverseTx.InPlaceNetPatches[e] = inverseBefore;
+                    if (rec.IsIncidentalBuildAdjustment)
+                    {
+                        inverseTx.HasRoadBuildReconciliation = true;
+                    }
+                    else
+                    {
+                        inverseTx.HasSemanticUpgradeOrReplace = true;
+                    }
+
+                    // Build expected state from the target record being applied by ECB (since ECB plays back later).
+                    Entity expectedNode = rec.MoveNodeEntity != Entity.Null ? rec.MoveNodeEntity : rec.IsNode ? e : Entity.Null;
+                    var expectedState = new InPlaceNetExpectedState
+                    {
+                        EntityState = rec,
+                        Neighbors = ReadLiveNeighborEdges(em, expectedNode),
+                    };
+                    if (rec.MoveNodeEntity != Entity.Null)
+                    {
+                        expectedState.MovedNodeState = new InPlaceNetRecord
+                        {
+                            Entity = rec.MoveNodeEntity,
+                            Prefab = IsAlivePermanent(em, rec.TargetNodePrefab) ? rec.TargetNodePrefab : inverseMoveNodeBefore.Prefab,
+                            HasOwner = inverseMoveNodeBefore.HasOwner,
+                            OwnerEntity = inverseMoveNodeBefore.OwnerEntity,
+                            HasUpgraded = rec.TargetNodeHasUpgraded,
+                            UpgradedFlags = rec.TargetNodeUpgradedFlags,
+                            HasElevation = rec.TargetNodeHasElevation,
+                            Elevation = rec.TargetNodeElevation,
+                            IsNode = true,
+                            NodePosition = rec.TargetNodePosition,
+                            NodeRotation = rec.TargetNodeRotation,
+                        };
+                    }
+                    inverseTx.InPlaceNetExpected[e] = expectedState;
                 }
 
                 if (em.HasComponent<PrefabRef>(e))

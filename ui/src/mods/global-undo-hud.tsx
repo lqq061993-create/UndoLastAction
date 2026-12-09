@@ -8,6 +8,7 @@ import {
     dismissUndoNotice,
     GlobalUndoHistoryEntry,
     optUndoFx$,
+    redoLastAction,
     setGlobalUndoPanelOpen,
     setInputBlocked,
     setOption,
@@ -407,7 +408,10 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                                 variant="flat"
                                                 focusKey={focusDisabledKey}
                                                 className={styles.primaryUndoBtn}
-                                                onSelect={undoLastDelete}
+                                                onSelect={() => {
+                                                    if (globalUndo.activeIsRedo) redoLastAction();
+                                                    else undoLastDelete();
+                                                }}
                                             >
                                                 <img src={UNDO_ICON} className={styles.actionBtnIcon} alt="" />
                                                 <span>{t("UndoLastAction.UndoResumeBtn", "Resume")}</span>
@@ -444,6 +448,28 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                                     {undo.nextCount > 0 ? ` (${undo.nextCount})` : ""}
                                                 </span>
                                             </Button>
+                                            {globalUndo.redoEnabled && (
+                                                <Button
+                                                    variant="flat"
+                                                    disabled={!globalUndo.canRedo || !undo.compatCanUndo || undo.busy}
+                                                    focusKey={focusDisabledKey}
+                                                    className={
+                                                        globalUndo.canRedo && undo.compatCanUndo && !undo.busy
+                                                            ? styles.secondaryBtn
+                                                            : styles.secondaryBtnDisabled
+                                                    }
+                                                    onSelect={() => {
+                                                        if (globalUndo.canRedo && undo.compatCanUndo && !undo.busy) {
+                                                            redoLastAction();
+                                                        }
+                                                    }}
+                                                >
+                                                    <span>
+                                                        {t("UndoLastAction.GlobalRedoBtn", "Redo")}
+                                                        {globalUndo.redoDepth > 0 ? ` (${globalUndo.redoDepth})` : ""}
+                                                    </span>
+                                                </Button>
+                                            )}
                                             <Button
                                                 variant="flat"
                                                 disabled={undo.historyDepth === 0 || undo.busy}
@@ -565,7 +591,9 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                             <span className={styles.hotkeyHintFooter}>
                                 {isZh ? "右键顶部图标快速撤回" : "Right-click top icon to undo"}
                             </span>
-                            <span className={styles.keycapPill}>Ctrl+Z</span>
+                            <span className={styles.keycapPill}>
+                                {globalUndo.redoEnabled ? "Ctrl+Z / Ctrl+Y" : "Ctrl+Z"}
+                            </span>
                         </div>
                     </div>
                 </div>
@@ -610,7 +638,10 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                             variant="flat"
                                             focusKey={focusDisabledKey}
                                             className={styles.primaryUndoBtn}
-                                            onSelect={undoLastDelete}
+                                            onSelect={() => {
+                                                if (globalUndo.activeIsRedo) redoLastAction();
+                                                else undoLastDelete();
+                                            }}
                                         >
                                             <img src={UNDO_ICON} className={styles.actionBtnIcon} alt="" />
                                             <span>{t("UndoLastAction.UndoResumeBtn", "Resume")}</span>

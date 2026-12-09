@@ -1148,13 +1148,23 @@ namespace UndoLastAction
                 {
                     Entity orig = kv.Key;
                     InPlaceNetRecord before = kv.Value;
-                    if ((reconciledOriginals != null && reconciledOriginals.Contains(orig)) ||
-                        tx.CapturedDeletedOriginals.Contains(orig) ||
-                        tx.InPlaceNetPatches.ContainsKey(orig))
+                    if (reconciledOriginals != null && reconciledOriginals.Contains(orig))
                     {
                         continue;
                     }
                     if (!em.Exists(orig) || em.HasComponent<Deleted>(orig) || !em.HasComponent<PrefabRef>(orig))
+                    {
+                        continue;
+                    }
+                    if (tx.InPlaceNetPatches.ContainsKey(orig))
+                    {
+                        // During coalesced multi-frame UpgradeTool drags on the same segment, keep the
+                        // earliest pre-stroke patch (First-Write-Wins) and refresh the expected state
+                        // to match the latest post-apply mutation so Undo Phase 0 does not false-conflict.
+                        RefreshInPlaceExpectedState(em, tx, orig);
+                        continue;
+                    }
+                    if (tx.CapturedDeletedOriginals.Contains(orig))
                     {
                         continue;
                     }

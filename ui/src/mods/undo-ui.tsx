@@ -91,6 +91,9 @@ const UNDO_NOTICE_FALLBACKS: Record<string, string> = {
     UndoSubmittedPartial:
         "Creation requests submitted with omissions (some items were skipped or not recorded). Whether the game rebuilds them depends on simulation and is not verified.",
     UndoStopped: "Undo stopped. The remaining items were not submitted for rebuild.",
+    RedoSubmitted: "Redo completed: changes have been re-applied.",
+    RedoSubmittedPartial: "Redo completed with omissions (some items were skipped).",
+    RedoStopped: "Redo stopped. Remaining items were not re-applied.",
 };
 
 export function formatUndoFinishedSummary(

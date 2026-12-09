@@ -20,6 +20,7 @@ namespace UndoLastAction
         private OrphanCarrierCleanup m_Cleanup;
         private BulkDeleteCaptureHost m_BulkCapture;
         private ProxyAction m_Undo;
+        private ProxyAction m_Redo;
         private ProxyAction m_Pause;
         private ProxyAction m_Stop;
         private int m_LastWriteFrame = -1;
@@ -88,6 +89,7 @@ namespace UndoLastAction
             m_LastWriteFrame = -1;
             InputBlocked = false;
             SetEnabled(m_Undo, false);
+            SetEnabled(m_Redo, false);
             SetEnabled(m_Pause, false);
             SetEnabled(m_Stop, false);
         }
@@ -96,6 +98,12 @@ namespace UndoLastAction
         {
             if (!CanStart) return false;
             return History.StartOrResumeUndo(SelectedCategories, Snapshots);
+        }
+
+        internal bool RequestRedo()
+        {
+            if (!CanStart) return false;
+            return History.StartOrResumeRedo(SelectedCategories, Snapshots);
         }
 
         internal void Pause() => History.PauseActiveUndo(Snapshots);
@@ -111,6 +119,7 @@ namespace UndoLastAction
             if (!CanUse)
             {
                 SetEnabled(m_Undo, false);
+                SetEnabled(m_Redo, false);
                 SetEnabled(m_Pause, false);
                 SetEnabled(m_Stop, false);
                 return;
@@ -153,13 +162,16 @@ namespace UndoLastAction
         {
             if (Mod.Settings == null || !Compatibility.CanAccessUi) return;
             m_Undo ??= Mod.Settings.GetAction(Settings.UndoActionName);
+            m_Redo ??= Mod.Settings.GetAction(Settings.RedoActionName);
             m_Pause ??= Mod.Settings.GetAction(Settings.TogglePauseUndoActionName);
             m_Stop ??= Mod.Settings.GetAction(Settings.StopUndoActionName);
 
             bool canUse = GlobalUndoPolicy.CanUseHotkeys(
                 Application.isFocused, InputManager.instance?.hasInputFieldFocus ?? true, InputBlocked, YieldsToTool);
             bool canUndo = canUse && CanStart && History.CanUndo(SelectedCategories);
+            bool canRedo = canUse && CanStart && History.CanRedo(SelectedCategories);
             SetEnabled(m_Undo, canUndo);
+            SetEnabled(m_Redo, canRedo);
             SetEnabled(m_Pause, canUse && History.HasActiveUndo);
             SetEnabled(m_Stop, canUse && History.HasActiveUndo);
             if (!canUse) return;
@@ -167,10 +179,15 @@ namespace UndoLastAction
             if (m_Stop?.WasPressedThisFrame() == true && History.HasActiveUndo) Stop();
             else if (m_Pause?.WasPressedThisFrame() == true && History.HasActiveUndo)
             {
-                if (History.IsPaused) RequestUndo();
+                if (History.IsPaused)
+                {
+                    if (History.ActiveIsRedo) RequestRedo();
+                    else RequestUndo();
+                }
                 else Pause();
             }
             else if (canUndo && m_Undo?.WasPressedThisFrame() == true) RequestUndo();
+            else if (canRedo && m_Redo?.WasPressedThisFrame() == true) RequestRedo();
         }
 
         private static void SetEnabled(ProxyAction action, bool enabled)

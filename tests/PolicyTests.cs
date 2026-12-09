@@ -75,6 +75,19 @@ internal static class PolicyTests
             "Active brush stroke stays coalesced within the brush window.");
         Check(coalescer.ShouldFinalize("Terrain Tool", isBrushing: true, appliedThisFrame: false, currentFrame: 113),
             "Active brush tool finalizes after exceeding the brush idle window even when ToolBaseSystem.brushing stays true.");
+
+        Check(GlobalUndoPolicy.CanCoalesceStroke("Terrain Tool", false, false) &&
+            GlobalUndoPolicy.CanCoalesceStroke("Zone Tool", false, false),
+            "Terrain and Zone always allow stroke coalescing.");
+        Check(GlobalUndoPolicy.CanCoalesceStroke("Object Tool", true, true) &&
+            GlobalUndoPolicy.CanCoalesceStroke("Upgrade Tool", false, true) &&
+            !GlobalUndoPolicy.CanCoalesceStroke("Object Tool", true, false) &&
+            !GlobalUndoPolicy.CanCoalesceStroke("Upgrade Tool", false, false),
+            "Object brush and Upgrade tool coalescing follow the CoalesceBrushStrokes setting.");
+        Check(!GlobalUndoPolicy.CanCoalesceStroke("Object Tool", false, true) &&
+            !GlobalUndoPolicy.CanCoalesceStroke("Net Tool", false, true) &&
+            !GlobalUndoPolicy.CanCoalesceStroke("Bulldoze Tool", false, true),
+            "Discrete clicks in Object, Net, and Bulldoze tools stay separate undo steps.");
     }
 
     private static void VerifySettings()
@@ -158,7 +171,7 @@ internal static class PolicyTests
                 Verify(settings.GetOptionDescLocaleID(property.Name));
             }
             Verify(settings.GetOptionWarningLocaleID(nameof(Settings.ReimportLegacySettings)));
-            foreach (string action in new[] { Settings.UndoActionName, Settings.TogglePauseUndoActionName, Settings.StopUndoActionName })
+            foreach (string action in new[] { Settings.UndoActionName, Settings.RedoActionName, Settings.TogglePauseUndoActionName, Settings.StopUndoActionName })
                 Verify(settings.GetBindingKeyLocaleID(action));
         }
     }
@@ -173,10 +186,12 @@ internal static class PolicyTests
             "Dialog tracking is independent of city HUD mutations and cleans up its timer.");
         string ui = File.ReadAllText(Path.Combine(root, "ui/src/mods/undo-ui.tsx"));
         Check(bindings.Contains("GROUP = \"undolastaction\"") && bindings.Contains("globalUndoTrackTerrain") &&
+            bindings.Contains("canRedo") && bindings.Contains("redoHistoryDepth") &&
             !bindings.Contains("marqueedelete") && !bindings.Contains("filterBuildings") && !bindings.Contains("colorPalette"),
-            "Bindings are isolated to this mod and expose terrain tracking.");
-        Check(hud.Contains("GlobalUndoTrackTerrain") && hud.Contains("globalUndo.trackTerrain") && hud.Contains("entry.tiles"),
-            "Global undo HUD exposes the terrain tracking toggle and reads serialized tile counts.");
+            "Bindings are isolated to this mod and expose terrain tracking and Redo state.");
+        Check(hud.Contains("GlobalUndoTrackTerrain") && hud.Contains("globalUndo.trackTerrain") && hud.Contains("entry.tiles") &&
+            hud.Contains("GlobalRedoBtn") && hud.Contains("redoLastAction"),
+            "Global undo HUD exposes terrain tracking, Redo button, and reads serialized tile counts.");
         Check(entry.Contains("append(\"GameTopLeft\"") && entry.Contains("append(\"Game\"") &&
             !entry.Contains("extend("), "UI mounts only the independent HUD.");
         Check(ui.Contains("Creation requests submitted") && ui.Contains("UndoStalled") &&

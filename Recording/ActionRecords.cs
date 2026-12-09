@@ -28,9 +28,19 @@ using GameObject = Game.Objects.Object;
 
 namespace UndoLastAction
 {
+    public enum UndoReplayDirection
+    {
+        Undo = 0,
+        Redo = 1,
+    }
+
     public struct GlobalUndoUiState : IEquatable<GlobalUndoUiState>
     {
         public bool GlobalUndoEnabled;
+        public bool RedoEnabled;
+        public bool CoalesceBrushStrokes;
+        public bool CanRedo;
+        public bool ActiveIsRedo;
         public bool TrackBuild;
         public bool TrackBulldoze;
         public bool TrackUpgrade;
@@ -42,12 +52,19 @@ namespace UndoLastAction
         public string TopStepKind;
         public int TopStepCount;
         public int HistoryDepth;
+        public int RedoHistoryDepth;
+        public string RedoTopStepKind;
+        public int RedoTopStepCount;
         public int TerrainMemoryKB;
         public int HistoryRevision;
         public string HistoryJson;
 
         public bool Equals(GlobalUndoUiState other) =>
             GlobalUndoEnabled == other.GlobalUndoEnabled &&
+            RedoEnabled == other.RedoEnabled &&
+            CoalesceBrushStrokes == other.CoalesceBrushStrokes &&
+            CanRedo == other.CanRedo &&
+            ActiveIsRedo == other.ActiveIsRedo &&
             TrackBuild == other.TrackBuild &&
             TrackBulldoze == other.TrackBulldoze &&
             TrackUpgrade == other.TrackUpgrade &&
@@ -59,12 +76,15 @@ namespace UndoLastAction
             string.Equals(TopStepKind, other.TopStepKind, StringComparison.Ordinal) &&
             TopStepCount == other.TopStepCount &&
             HistoryDepth == other.HistoryDepth &&
+            RedoHistoryDepth == other.RedoHistoryDepth &&
+            string.Equals(RedoTopStepKind, other.RedoTopStepKind, StringComparison.Ordinal) &&
+            RedoTopStepCount == other.RedoTopStepCount &&
             TerrainMemoryKB == other.TerrainMemoryKB &&
             HistoryRevision == other.HistoryRevision &&
             string.Equals(HistoryJson, other.HistoryJson, StringComparison.Ordinal);
 
         public override bool Equals(object obj) => obj is GlobalUndoUiState other && Equals(other);
-        public override int GetHashCode() => unchecked((HistoryRevision * 397) ^ HistoryDepth ^ (TerrainMemoryKB * 17));
+        public override int GetHashCode() => unchecked((HistoryRevision * 397) ^ HistoryDepth ^ (RedoHistoryDepth * 31) ^ (TerrainMemoryKB * 17));
         public static bool operator ==(GlobalUndoUiState left, GlobalUndoUiState right) => left.Equals(right);
         public static bool operator !=(GlobalUndoUiState left, GlobalUndoUiState right) => !left.Equals(right);
     }

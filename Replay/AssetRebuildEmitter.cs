@@ -855,6 +855,16 @@ namespace UndoLastAction
             ecb.AddComponent<Updated>(carrier);
             ecb.AddComponent<Deleted>(carrier);
             Remaps?.ExpectObject(rec.Original, rec.Prefab, rec.Seed, rec.Position, rec.Rotation);
+            if (rec.Original != Entity.Null)
+            {
+                snapshot.EmittedRootRecords.Add(new CreatedEntityRecord
+                {
+                    Entity = rec.Original,
+                    Prefab = rec.Prefab,
+                    HasOwner = false,
+                    OwnerEntity = Entity.Null,
+                });
+            }
             snapshot.SubmittedBuildings.Add(new UndoBuildingRefreshTarget(rec.Prefab, rec.Position, rec.Rotation, snapshot.OperationId, rec.OriginalRoadEdge));
             return true;
         }

@@ -9,7 +9,7 @@ namespace Game.Modding
 namespace Game.Input
 {
     public enum ActionType { Button }
-    public enum BindingKeyboard { Z }
+    public enum BindingKeyboard { Z, Y }
     public sealed class ProxyBinding
     {
         public string action;

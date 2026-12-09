@@ -31,6 +31,8 @@ namespace UndoLastAction
     internal sealed partial class GlobalUndoManager
     {
         private GlobalUndoTransaction m_ActiveTx;
+        private GlobalUndoTransaction m_PendingInverseTx;
+        private bool m_ActiveIsRedo;
         private List<GlobalUndoExecutionPhase> m_ActivePhases;
         private int m_ActivePhaseIndex;
         private UndoAssetMask m_ActiveMask = UndoAssetMask.All;
@@ -60,7 +62,9 @@ namespace UndoLastAction
         public bool IsReplaying => m_ActiveTx != null && !m_ActivePaused;
         public bool HasActiveUndo => m_ActiveTx != null;
         public bool IsPaused => m_ActiveTx != null && m_ActivePaused;
+        public bool ActiveIsRedo => m_ActiveTx != null && m_ActiveIsRedo;
         public int HistoryDepth => m_History.Count;
+        public int RedoHistoryDepth => m_RedoStack.Count;
         public int HistoryRevision => m_HistoryRevision;
 
         public bool TryConsumeInPlaceNetRefresh(List<float3> dstNetPositions)
@@ -88,7 +92,10 @@ namespace UndoLastAction
 
         public void ClearNonAlertFinishedNotice()
         {
-            if (m_FinishedNotice == "UndoSubmitted" || m_FinishedNotice == "UndoSubmittedPartial")
+            if (m_FinishedNotice == "UndoSubmitted" ||
+                m_FinishedNotice == "UndoSubmittedPartial" ||
+                m_FinishedNotice == "RedoSubmitted" ||
+                m_FinishedNotice == "RedoSubmittedPartial")
             {
                 ClearFinishedNotice();
             }
@@ -116,7 +123,7 @@ namespace UndoLastAction
 
             if (m_ActiveTx != null)
             {
-                if (!m_ActivePaused)
+                if (!m_ActivePaused || m_ActiveIsRedo)
                 {
                     return false;
                 }
@@ -136,15 +143,53 @@ namespace UndoLastAction
             }
 
             FlushOpenStroke();
-            GlobalUndoTransaction top = m_History.Peek();
+            return BeginReplayFromStack(m_History, isRedo: false, bulkMask);
+        }
+
+        public bool StartOrResumeRedo(UndoAssetMask bulkMask, SnapshotReplay deletionUndo)
+        {
+            if (!Compatibility.CanReplay) return false;
+            if (Mod.Settings != null && !Mod.Settings.EnableRedo) return false;
+
+            if (m_ActiveTx != null)
+            {
+                if (!m_ActivePaused || !m_ActiveIsRedo)
+                {
+                    return false;
+                }
+
+                m_ActivePaused = false;
+                m_BarrierWaitFrames = 0;
+                ClearFinishedNotice();
+                m_CaptureFailedCount = 0;
+                if (m_ActiveUsingDeletionUndo && deletionUndo != null)
+                {
+                    deletionUndo.StartUndo(m_ActiveMask);
+                }
+                m_Notice = m_ActiveTx.DeletedSnapshot != null && m_ActiveTx.DeletedSnapshot.Truncated
+                    ? "UndoPartial"
+                    : (m_ActiveTx.DeletedSnapshot != null ? "UndoGeometryOnly" : string.Empty);
+                return true;
+            }
+
+            FlushOpenStroke();
+            return BeginReplayFromStack(m_RedoStack, isRedo: true, bulkMask);
+        }
+
+        private bool BeginReplayFromStack(
+            GlobalUndoHistoryStack<GlobalUndoTransaction> sourceStack,
+            bool isRedo,
+            UndoAssetMask bulkMask)
+        {
+            GlobalUndoTransaction top = sourceStack.Peek();
             if (top == null)
             {
                 return false;
             }
 
-            UndoAssetMask effectiveMask = top.IsBulkDelete ? bulkMask : UndoAssetMask.All;
+            UndoAssetMask effectiveMask = (top.IsBulkDelete && top.DeletedSnapshot != null) ? bulkMask : UndoAssetMask.All;
             int delWork = top.DeletedSnapshot != null ? top.DeletedSnapshot.Counts.GetFilteredSum(effectiveMask) : 0;
-            if (top.IsBulkDelete && delWork <= 0)
+            if (top.IsBulkDelete && top.DeletedSnapshot != null && delWork <= 0)
             {
                 return false;
             }
@@ -159,12 +204,25 @@ namespace UndoLastAction
                 return false;
             }
 
-            m_History.Pop();
+            sourceStack.Pop();
             MarkHistoryChanged();
             ClearFinishedNotice();
             m_CaptureFailedCount = 0;
 
             m_ActiveTx = top;
+            m_ActiveIsRedo = isRedo;
+            bool recordInverse = isRedo || (Mod.Settings == null || Mod.Settings.EnableRedo);
+            m_PendingInverseTx = recordInverse
+                ? new GlobalUndoTransaction
+                {
+                    StepId = m_NextStepId++,
+                    Kind = top.Kind,
+                    SourceToolId = top.SourceToolId,
+                    CreatedUnixSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                    HasRoadBuildReconciliation = top.HasRoadBuildReconciliation,
+                    HasSemanticUpgradeOrReplace = top.HasSemanticUpgradeOrReplace,
+                }
+                : null;
             m_ActiveMask = effectiveMask;
             m_ActivePaused = false;
             m_PausedSincePhase0 = false;
@@ -231,9 +289,12 @@ namespace UndoLastAction
             m_FinishedNotCapturedCount = m_ActiveTx.DeletedSnapshot != null
                 ? m_ActiveTx.DeletedSnapshot.NotCaptured.GetFilteredSum(m_ActiveMask)
                 : 0;
-            m_FinishedNotice = "UndoStopped";
+            m_FinishedNotice = m_ActiveIsRedo ? "RedoStopped" : "UndoStopped";
 
-            RetainUnselectedCategories();
+            if (!m_ActiveIsRedo)
+            {
+                RetainUnselectedCategories();
+            }
             ClearActiveReplayState(deletionUndo, clearHistory: false, clearPendingRefresh: false);
             RefreshIdleNotice();
             return true;
@@ -242,6 +303,8 @@ namespace UndoLastAction
         private void ClearActiveReplayState(SnapshotReplay deletionUndo, bool clearHistory, bool clearPendingRefresh = true)
         {
             m_ActiveTx = null;
+            m_PendingInverseTx = null;
+            m_ActiveIsRedo = false;
             m_ActivePhases = null;
             m_ActivePhaseIndex = 0;
             m_ActiveMask = UndoAssetMask.All;
@@ -287,7 +350,8 @@ namespace UndoLastAction
             {
                 if (m_ActivePhaseIndex == 0 && !m_ActiveUsingDeletionUndo)
                 {
-                    m_History.Push(m_ActiveTx);
+                    if (m_ActiveIsRedo) m_RedoStack.Push(m_ActiveTx);
+                    else m_History.Push(m_ActiveTx);
                     MarkHistoryChanged();
                     ClearActiveReplayState(deletionUndo, clearHistory: false);
                     RefreshIdleNotice();
@@ -323,7 +387,7 @@ namespace UndoLastAction
             {
                 case GlobalUndoExecutionPhase.DeletingCreated:
                 {
-                    ExecuteDeleteCreatedPhase(em, barrier.CreateCommandBuffer(), m_ActiveTx, m_EntityRemaps, m_AwaitingDeletion, m_PendingInPlaceRefreshNetPositions, out int submitted, out int skipped);
+                    ExecuteDeleteCreatedPhase(em, barrier.CreateCommandBuffer(), m_ActiveTx, m_PendingInverseTx, deletionUndo, m_EntityRemaps, m_AwaitingDeletion, m_PendingInPlaceRefreshNetPositions, out int submitted, out int skipped);
                     m_ActiveCompletedWork += submitted;
                     m_ActiveSkippedWork += skipped;
                     m_ActivePhaseIndex++;
@@ -390,6 +454,11 @@ namespace UndoLastAction
                     m_ActiveUsingDeletionUndo = false;
                     m_ActivePhaseIndex++;
 
+                    if (m_PendingInverseTx != null)
+                    {
+                        deletionUndo.TryConsumeRestoredRootRecords(m_PendingInverseTx.CreatedEntities);
+                    }
+
                     if (delUi.FinishedNotice == "UndoUnavailable" || delUi.FinishedNotice == "UndoError")
                     {
                         FailActiveReplay(deletionUndo, delUi.FinishedNotice);
@@ -405,6 +474,7 @@ namespace UndoLastAction
                         em,
                         barrier.CreateCommandBuffer(),
                         m_ActiveTx,
+                        m_PendingInverseTx,
                         m_PendingInPlaceRefreshNetPositions,
                         out int restored,
                         out int skipped);
@@ -435,13 +505,18 @@ namespace UndoLastAction
                     EntityCommandBuffer ecb = barrier.CreateCommandBuffer();
                     if (m_ActiveTx.ZoneChanges.Count > 0)
                     {
-                        ExecuteZoneRestorePhase(em, ecb, m_ActiveTx, out int zRestored, out int zSkipped);
+                        ExecuteZoneRestorePhase(em, ecb, m_ActiveTx, m_PendingInverseTx, out int zRestored, out int zSkipped);
                         m_ActiveCompletedWork += zRestored;
                         m_ActiveSkippedWork += zSkipped;
                     }
                     if (m_ActiveTx.TerrainPatch != null && m_ActiveTx.TerrainPatch.TileCount > 0)
                     {
-                        ExecuteTerrainRestorePhase(em, ecb, terrainSystem, waterSystem, objSearch, netSearch, m_ActiveTx.TerrainPatch, out int tRestored, out int tSkipped);
+                        ExecuteTerrainRestorePhase(em, ecb, terrainSystem, waterSystem, objSearch, netSearch, m_ActiveTx.TerrainPatch,
+                            captureInverse: m_PendingInverseTx != null, out TerrainPatchData inverseTerrain, out int tRestored, out int tSkipped);
+                        if (m_PendingInverseTx != null && inverseTerrain != null && inverseTerrain.TileCount > 0)
+                        {
+                            m_PendingInverseTx.TerrainPatch = inverseTerrain;
+                        }
                         m_ActiveCompletedWork += tRestored;
                         m_ActiveSkippedWork += tSkipped;
                     }
@@ -462,6 +537,8 @@ namespace UndoLastAction
         private void CompleteActiveReplay(SnapshotReplay deletionUndo, bool hasOwnerTimeout)
         {
             GlobalUndoTransaction tx = m_ActiveTx;
+            GlobalUndoTransaction inverseTx = m_PendingInverseTx;
+            bool wasRedo = m_ActiveIsRedo;
             int notCaptured = tx != null && tx.DeletedSnapshot != null
                 ? tx.DeletedSnapshot.NotCaptured.GetFilteredSum(m_ActiveMask)
                 : 0;
@@ -471,13 +548,39 @@ namespace UndoLastAction
             m_FinishedSkippedCount = m_ActiveSkippedWork;
             m_FinishedTotalCount = m_ActiveTotalWork;
             m_FinishedNotCapturedCount = notCaptured;
-            m_FinishedNotice = hasOwnerTimeout
-                ? "UndoStalled"
-                : (m_ActiveSkippedWork > 0 || truncated || notCaptured > 0)
-                    ? "UndoSubmittedPartial"
-                    : "UndoSubmitted";
+            if (wasRedo)
+            {
+                m_FinishedNotice = (m_ActiveSkippedWork > 0 || truncated || notCaptured > 0)
+                    ? "RedoSubmittedPartial"
+                    : "RedoSubmitted";
+            }
+            else
+            {
+                m_FinishedNotice = hasOwnerTimeout
+                    ? "UndoStalled"
+                    : (m_ActiveSkippedWork > 0 || truncated || notCaptured > 0)
+                        ? "UndoSubmittedPartial"
+                        : "UndoSubmitted";
+            }
 
-            RetainUnselectedCategories();
+            if (inverseTx != null && inverseTx.HasAnyPayload)
+            {
+                if (wasRedo)
+                {
+                    m_History.Push(inverseTx);
+                    MarkHistoryChanged();
+                }
+                else if (Mod.Settings == null || Mod.Settings.EnableRedo)
+                {
+                    m_RedoStack.Push(inverseTx);
+                    MarkHistoryChanged();
+                }
+            }
+
+            if (!wasRedo)
+            {
+                RetainUnselectedCategories();
+            }
             ClearActiveReplayState(deletionUndo, clearHistory: false, clearPendingRefresh: false);
             RefreshIdleNotice();
         }
@@ -494,7 +597,10 @@ namespace UndoLastAction
 
             if (m_ActiveUsingDeletionUndo && deletionUndo != null && deletionUndo.HasActiveUndo)
                 deletionUndo.StopActiveUndo();
-            RetainUnselectedCategories();
+            if (!m_ActiveIsRedo)
+            {
+                RetainUnselectedCategories();
+            }
             ClearActiveReplayState(deletionUndo, clearHistory: false, clearPendingRefresh: false);
             RefreshIdleNotice();
         }

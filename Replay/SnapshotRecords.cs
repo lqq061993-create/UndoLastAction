@@ -126,6 +126,7 @@ namespace UndoLastAction
 
         private struct UndoAreaRecord
         {
+            public Entity Original;
             public Entity Prefab;
             public Game.Areas.Node[] Nodes;
             public bool HasSurfaceLayer;
@@ -249,6 +250,7 @@ namespace UndoLastAction
             public string OperationId;
             public readonly List<UndoBuildingRefreshTarget> SubmittedBuildings = new List<UndoBuildingRefreshTarget>();
             public readonly List<UndoNetRefreshTarget> SubmittedNets = new List<UndoNetRefreshTarget>();
+            public readonly List<CreatedEntityRecord> EmittedRootRecords = new List<CreatedEntityRecord>();
 
             public UndoCategoryCounts Counts;
             public UndoCategoryCounts NotCaptured;

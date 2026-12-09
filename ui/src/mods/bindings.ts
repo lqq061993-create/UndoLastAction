@@ -49,6 +49,13 @@ export const globalUndoTopKind$ = bindValue<string>(GROUP, "globalUndoTopKind", 
 export const globalUndoTopCount$ = bindValue<number>(GROUP, "globalUndoTopCount", 0);
 export const globalUndoHistoryJson$ = bindValue<string>(GROUP, "globalUndoHistoryJson", "[]");
 export const globalUndoPanelOpen$ = bindValue<boolean>(GROUP, "globalUndoPanelOpen", false);
+export const canRedo$ = bindValue<boolean>(GROUP, "canRedo", false);
+export const redoHistoryDepth$ = bindValue<number>(GROUP, "redoHistoryDepth", 0);
+export const redoTopStepKind$ = bindValue<string>(GROUP, "redoTopStepKind", "none");
+export const redoTopStepCount$ = bindValue<number>(GROUP, "redoTopStepCount", 0);
+export const globalUndoActiveIsRedo$ = bindValue<boolean>(GROUP, "globalUndoActiveIsRedo", false);
+export const globalUndoRedoEnabled$ = bindValue<boolean>(GROUP, "globalUndoRedoEnabled", true);
+export const globalUndoCoalesceBrush$ = bindValue<boolean>(GROUP, "globalUndoCoalesceBrush", true);
 
 export function setOption(key: string, value: boolean): void {
     trigger(GROUP, "setOption", key, value);
@@ -56,6 +63,10 @@ export function setOption(key: string, value: boolean): void {
 
 export function undoLastDelete(): void {
     trigger(GROUP, "undo");
+}
+
+export function redoLastAction(): void {
+    trigger(GROUP, "redo");
 }
 
 export function cancelUndo(): void {
@@ -128,6 +139,13 @@ export function useGlobalUndoState() {
         topKind: useValue(globalUndoTopKind$),
         topCount: useValue(globalUndoTopCount$),
         panelOpen: useValue(globalUndoPanelOpen$),
+        canRedo: useValue(canRedo$),
+        redoDepth: useValue(redoHistoryDepth$),
+        redoTopKind: useValue(redoTopStepKind$),
+        redoTopCount: useValue(redoTopStepCount$),
+        activeIsRedo: useValue(globalUndoActiveIsRedo$),
+        redoEnabled: useValue(globalUndoRedoEnabled$),
+        coalesceBrush: useValue(globalUndoCoalesceBrush$),
         history,
     };
 }

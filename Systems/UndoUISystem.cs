@@ -54,6 +54,13 @@ namespace UndoLastAction
         private ValueBinding<int> m_GlobalUndoTopCountBinding;
         private ValueBinding<string> m_GlobalUndoHistoryJsonBinding;
         private ValueBinding<bool> m_GlobalUndoPanelOpenBinding;
+        private ValueBinding<bool> m_CanRedoBinding;
+        private ValueBinding<int> m_RedoHistoryDepthBinding;
+        private ValueBinding<string> m_RedoTopKindBinding;
+        private ValueBinding<int> m_RedoTopCountBinding;
+        private ValueBinding<bool> m_GlobalUndoActiveIsRedoBinding;
+        private ValueBinding<bool> m_GlobalUndoRedoEnabledBinding;
+        private ValueBinding<bool> m_GlobalUndoCoalesceBrushBinding;
 
 
         protected override void OnCreate()
@@ -105,7 +112,15 @@ namespace UndoLastAction
             AddBinding(m_GlobalUndoTopCountBinding = new ValueBinding<int>(Group, "globalUndoTopCount", 0));
             AddBinding(m_GlobalUndoHistoryJsonBinding = new ValueBinding<string>(Group, "globalUndoHistoryJson", "[]"));
             AddBinding(m_GlobalUndoPanelOpenBinding = new ValueBinding<bool>(Group, "globalUndoPanelOpen", false));
+            AddBinding(m_CanRedoBinding = new ValueBinding<bool>(Group, "canRedo", false));
+            AddBinding(m_RedoHistoryDepthBinding = new ValueBinding<int>(Group, "redoHistoryDepth", 0));
+            AddBinding(m_RedoTopKindBinding = new ValueBinding<string>(Group, "redoTopStepKind", "none"));
+            AddBinding(m_RedoTopCountBinding = new ValueBinding<int>(Group, "redoTopStepCount", 0));
+            AddBinding(m_GlobalUndoActiveIsRedoBinding = new ValueBinding<bool>(Group, "globalUndoActiveIsRedo", false));
+            AddBinding(m_GlobalUndoRedoEnabledBinding = new ValueBinding<bool>(Group, "globalUndoRedoEnabled", true));
+            AddBinding(m_GlobalUndoCoalesceBrushBinding = new ValueBinding<bool>(Group, "globalUndoCoalesceBrush", true));
             AddBinding(new TriggerBinding(Group, "undo", () => Mod.Replay?.RequestUndo()));
+            AddBinding(new TriggerBinding(Group, "redo", () => Mod.Replay?.RequestRedo()));
             AddBinding(new TriggerBinding(Group, "cancelUndo", () => Mod.Replay?.Pause()));
             AddBinding(new TriggerBinding(Group, "stopUndo", () => Mod.Replay?.Stop()));
             AddBinding(new TriggerBinding(Group, "dismissUndoNotice", DismissNotice));
@@ -180,7 +195,7 @@ namespace UndoLastAction
             m_UndoFinishedNotCapturedCountBinding.Update(undoUi.FinishedNotCapturedCount);
             m_UndoCaptureFailedCountBinding.Update(canUse ? undoUi.CaptureFailedCount : 0);
 
-            GlobalUndoUiState globalUndoUi = canUse ? replay.History.GetGlobalUiState(replay.Tools) : default;
+            GlobalUndoUiState globalUndoUi = canUse ? replay.History.GetGlobalUiState(replay.Tools, selectedCategories) : default;
             m_GlobalUndoEnabledBinding.Update(!canUse || globalUndoUi.GlobalUndoEnabled);
             m_GlobalUndoTrackBuildBinding.Update(!canUse || globalUndoUi.TrackBuild);
             m_GlobalUndoTrackBulldozeBinding.Update(!canUse || globalUndoUi.TrackBulldoze);
@@ -195,6 +210,13 @@ namespace UndoLastAction
             m_GlobalUndoTopCountBinding.Update(canUse ? globalUndoUi.TopStepCount : 0);
             m_GlobalUndoHistoryJsonBinding.Update(canUse ? (globalUndoUi.HistoryJson ?? "[]") : "[]");
             m_GlobalUndoPanelOpenBinding.Update(m_PanelOpen);
+            m_CanRedoBinding.Update(canUse && replay.CanStart && globalUndoUi.CanRedo);
+            m_RedoHistoryDepthBinding.Update(canUse ? globalUndoUi.RedoHistoryDepth : 0);
+            m_RedoTopKindBinding.Update(canUse ? (globalUndoUi.RedoTopStepKind ?? "none") : "none");
+            m_RedoTopCountBinding.Update(canUse ? globalUndoUi.RedoTopStepCount : 0);
+            m_GlobalUndoActiveIsRedoBinding.Update(canUse && globalUndoUi.ActiveIsRedo);
+            m_GlobalUndoRedoEnabledBinding.Update(!canUse || globalUndoUi.RedoEnabled);
+            m_GlobalUndoCoalesceBrushBinding.Update(!canUse || globalUndoUi.CoalesceBrushStrokes);
         }
 
         private void SetPanelOpen(bool open)
@@ -224,6 +246,8 @@ namespace UndoLastAction
             {
                 case "enableUndoProgressFx": settings.EnableUndoProgressFx = value; break;
                 case "globalUndoEnabled": settings.EnableGlobalUndo = value; break;
+                case "enableRedo": settings.EnableRedo = value; break;
+                case "coalesceBrushStrokes": settings.CoalesceBrushStrokes = value; break;
                 case "undoTrackBuild": settings.UndoTrackBuild = value; break;
                 case "undoTrackBulldoze": settings.UndoTrackBulldoze = value; break;
                 case "undoTrackUpgrade": settings.UndoTrackUpgrade = value; break;

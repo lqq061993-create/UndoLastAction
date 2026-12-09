@@ -34,6 +34,7 @@ namespace UndoLastAction
             EntityManager em,
             EntityCommandBuffer ecb,
             GlobalUndoTransaction tx,
+            GlobalUndoTransaction inverseTx,
             out int restored,
             out int skipped)
         {
@@ -51,6 +52,7 @@ namespace UndoLastAction
 
                 bool changed = false;
                 bool conflict = false;
+                ZoneBlockSnapshot inverseBlock = null;
                 foreach (var entry in block.Value.Cells)
                 {
                     ZoneCell cell = buffer[entry.Key];
@@ -65,6 +67,20 @@ namespace UndoLastAction
                     cell.m_Zone = change.Before.m_Zone;
                     buffer[entry.Key] = cell;
                     changed = true;
+
+                    if (inverseTx != null)
+                    {
+                        if (inverseBlock == null && !inverseTx.ZoneChanges.TryGetValue(blockEnt, out inverseBlock))
+                        {
+                            inverseBlock = new ZoneBlockSnapshot { Size = block.Value.Size };
+                            inverseTx.ZoneChanges[blockEnt] = inverseBlock;
+                        }
+                        inverseBlock.Cells[entry.Key] = new ZoneCellChange
+                        {
+                            Before = change.After,
+                            After = change.Before,
+                        };
+                    }
                 }
 
                 // Progress is measured in blocks. Report a partially restored block as skipped.

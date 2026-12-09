@@ -110,6 +110,8 @@ namespace UndoLastAction
 
         public bool HasPendingConnectionRefresh => m_PendingRefreshBuildings.Count > 0 || m_PendingRefreshNets.Count > 0;
 
+        private readonly List<CreatedEntityRecord> m_EmittedRootRecords = new List<CreatedEntityRecord>();
+
         public bool TryConsumeConnectionRefresh(List<UndoBuildingRefreshTarget> buildings, List<UndoNetRefreshTarget> nets)
         {
             if (!HasPendingConnectionRefresh) return false;
@@ -120,11 +122,29 @@ namespace UndoLastAction
             return true;
         }
 
+        internal bool TryConsumeRestoredRootRecords(List<CreatedEntityRecord> dst)
+        {
+            if (m_EmittedRootRecords.Count == 0) return false;
+            if (dst != null)
+            {
+                for (int i = 0; i < m_EmittedRootRecords.Count; i++)
+                {
+                    dst.Add(m_EmittedRootRecords[i]);
+                }
+            }
+            m_EmittedRootRecords.Clear();
+            return true;
+        }
+
         private void QueueConnectionRefresh(UndoSnapshot snap)
         {
             if (snap == null) return;
             m_PendingRefreshBuildings.AddRange(snap.SubmittedBuildings);
             m_PendingRefreshNets.AddRange(snap.SubmittedNets);
+            if (snap.EmittedRootRecords.Count > 0)
+            {
+                m_EmittedRootRecords.AddRange(snap.EmittedRootRecords);
+            }
         }
 
         public bool DismissFinishedNotice()
@@ -163,6 +183,7 @@ namespace UndoLastAction
             m_FrozenBatchCapture = null;
             m_PendingRefreshBuildings.Clear();
             m_PendingRefreshNets.Clear();
+            m_EmittedRootRecords.Clear();
             InvalidateLiveSpatialCaches();
             m_ResolvedOwners.Clear();
             m_FailedOwners.Clear();
@@ -192,6 +213,7 @@ namespace UndoLastAction
 
             m_PendingRefreshBuildings.Clear();
             m_PendingRefreshNets.Clear();
+            m_EmittedRootRecords.Clear();
             InvalidateLiveSpatialCaches();
             m_ResolvedOwners.Clear();
             m_FailedOwners.Clear();
@@ -218,6 +240,7 @@ namespace UndoLastAction
             snap.EmittedNets.Clear();
             snap.EmittedNetIndices.Clear();
             snap.EmittedNetClaims = null;
+            snap.EmittedRootRecords.Clear();
             if ((mask & UndoAssetMask.Buildings) != 0)
             {
                 foreach (var building in snap.Buildings)
@@ -291,6 +314,7 @@ namespace UndoLastAction
             snap.EmittedNets.Clear();
             snap.EmittedNetIndices.Clear();
             snap.EmittedNetClaims = null;
+            snap.EmittedRootRecords.Clear();
             if ((activeMask & UndoAssetMask.Buildings) != 0)
             {
                 foreach (var building in snap.Buildings)
@@ -512,8 +536,20 @@ namespace UndoLastAction
                                         });
                                         snap.EmittedNetIndices.Add(op.NetIndex);
                                         if (!op.Net.IsNodeOnly)
+                                        {
                                             snap.SubmittedNets.Add(new UndoNetRefreshTarget(op.Net.Prefab, submitted.m_Curve));
                                             Remaps?.ExpectNet(op.Net.Original, op.Net.Prefab, op.Net.Seed, submitted.m_Curve);
+                                            if (op.Net.Original != Entity.Null)
+                                            {
+                                                snap.EmittedRootRecords.Add(new CreatedEntityRecord
+                                                {
+                                                    Entity = op.Net.Original,
+                                                    Prefab = op.Net.Prefab,
+                                                    HasOwner = false,
+                                                    OwnerEntity = Entity.Null,
+                                                });
+                                            }
+                                        }
                                     }
                                 }
                                 else
@@ -525,6 +561,18 @@ namespace UndoLastAction
                         case UndoOperationKind.Area:
                             valid = ValidPrefab<AreaData>(em, op.Area.Prefab) &&
                                     EmitAreaRecord(em, ecb, op.Area, op.HasOwner, owner);
+                            if (valid && !op.HasOwner && op.Area.LiveOwner == Entity.Null && op.Area.Original != Entity.Null &&
+                                op.Area.Nodes != null && op.Area.Nodes.Length > 0)
+                            {
+                                Remaps?.ExpectArea(op.Area.Original, op.Area.Prefab, op.Area.Seed, op.Area.Nodes[0].m_Position);
+                                snap.EmittedRootRecords.Add(new CreatedEntityRecord
+                                {
+                                    Entity = op.Area.Original,
+                                    Prefab = op.Area.Prefab,
+                                    HasOwner = false,
+                                    OwnerEntity = Entity.Null,
+                                });
+                            }
                             break;
                         case UndoOperationKind.Building:
                             valid = ValidObject(em, op.Building.Prefab, op.Building.Position, op.Building.Rotation) &&
@@ -538,6 +586,16 @@ namespace UndoLastAction
                         case UndoOperationKind.Object:
                             valid = ValidObject(em, op.Object.Prefab, op.Object.Position, op.Object.Rotation) &&
                                     EmitObjectRecord(em, ecb, op.Object);
+                            if (valid && !op.HasOwner && op.Object.Original != Entity.Null)
+                            {
+                                snap.EmittedRootRecords.Add(new CreatedEntityRecord
+                                {
+                                    Entity = op.Object.Original,
+                                    Prefab = op.Object.Prefab,
+                                    HasOwner = false,
+                                    OwnerEntity = Entity.Null,
+                                });
+                            }
                             break;
                         case UndoOperationKind.BuildingUnit:
                             handledCounts = true;

@@ -12,6 +12,7 @@ namespace UndoLastAction
     [SettingsUIGroupOrder(GroupGlobalUndo, GroupUndo, GroupHotkeysUndo)]
     [SettingsUIShowGroupName(GroupGlobalUndo, GroupUndo, GroupHotkeysUndo)]
     [SettingsUIKeyboardAction(UndoActionName, ActionType.Button, canBeEmpty: true)]
+    [SettingsUIKeyboardAction(RedoActionName, ActionType.Button, canBeEmpty: true)]
     [SettingsUIKeyboardAction(TogglePauseUndoActionName, ActionType.Button, canBeEmpty: true)]
     [SettingsUIKeyboardAction(StopUndoActionName, ActionType.Button, canBeEmpty: true)]
     public class Settings : ModSetting
@@ -23,6 +24,7 @@ namespace UndoLastAction
         public const string GroupHotkeysUndo = "HotkeysUndo";
 
         public const string UndoActionName = "UndoLastAction";
+        public const string RedoActionName = "RedoLastAction";
         public const string TogglePauseUndoActionName = "TogglePauseUndoLastAction";
         public const string StopUndoActionName = "StopUndoLastAction";
 
@@ -42,6 +44,12 @@ namespace UndoLastAction
 
         [SettingsUISection(TabGeneral, GroupGlobalUndo)]
         public bool EnableGlobalUndo { get; set; } = true;
+
+        [SettingsUISection(TabGeneral, GroupGlobalUndo)]
+        public bool EnableRedo { get; set; } = true;
+
+        [SettingsUISection(TabGeneral, GroupGlobalUndo)]
+        public bool CoalesceBrushStrokes { get; set; } = true;
 
         [SettingsUISection(TabGeneral, GroupGlobalUndo)]
         public bool UndoTrackBuild { get; set; } = true;
@@ -87,6 +95,10 @@ namespace UndoLastAction
         public ProxyBinding UndoBinding { get; set; }
 
         [SettingsUISection(TabHotkeys, GroupHotkeysUndo)]
+        [SettingsUIKeyboardBinding(BindingKeyboard.Y, RedoActionName, ctrl: true)]
+        public ProxyBinding RedoBinding { get; set; }
+
+        [SettingsUISection(TabHotkeys, GroupHotkeysUndo)]
         [SettingsUIKeyboardBinding(TogglePauseUndoActionName)]
         public ProxyBinding TogglePauseUndoBinding { get; set; }
 
@@ -112,6 +124,8 @@ namespace UndoLastAction
         {
             Language = InterfaceLanguage.FollowGame;
             EnableGlobalUndo = true;
+            EnableRedo = true;
+            CoalesceBrushStrokes = true;
             UndoTrackBuild = true;
             UndoTrackBulldoze = true;
             UndoTrackUpgrade = true;

@@ -315,9 +315,7 @@ namespace UndoLastAction
 
         private static void TryCaptureInPlaceNetSnapshot(EntityManager em, Entity orig, GlobalUndoTransaction tx)
         {
-            if (orig == Entity.Null ||
-                tx.CapturedDeletedOriginals.Contains(orig) ||
-                tx.InPlaceNetPatches.ContainsKey(orig))
+            if (orig == Entity.Null || tx.CapturedDeletedOriginals.Contains(orig))
             {
                 return;
             }
@@ -325,6 +323,14 @@ namespace UndoLastAction
             tx.PendingModifiedInPlace ??= new Dictionary<Entity, InPlaceNetRecord>();
             if (tx.PendingModifiedInPlace.ContainsKey(orig))
             {
+                return;
+            }
+
+            if (tx.InPlaceNetPatches.TryGetValue(orig, out InPlaceNetRecord existingPatch))
+            {
+                // Preserve existing pre-stroke patch and enqueue a marker so ResolvePendingModifiedOriginals
+                // refreshes InPlaceNetExpected[orig] after Apply finishes on subsequent frames of a drag.
+                tx.PendingModifiedInPlace[orig] = existingPatch;
                 return;
             }
 

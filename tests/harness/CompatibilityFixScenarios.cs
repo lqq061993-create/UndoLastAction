@@ -1060,4 +1060,592 @@ internal static partial class HarnessProgram
               math.abs(h1Curve.m_Length - 50f) < 1e-2f,
             "scenario 75: split half H1 stretched cleanly back to (100..150, len=50m)");
     }
+
+    private static void ScenarioObjectBrushCoalescing()
+    {
+        bool origCoalesce = Mod.Settings.CoalesceBrushStrokes;
+        try
+        {
+            foreach (bool coalesce in new[] { true, false })
+            {
+                Mod.Settings.CoalesceBrushStrokes = coalesce;
+                var em = new EntityManager();
+                var globalUndo = new GlobalUndoManager();
+                var delUndo = new SnapshotReplay();
+                var toolSys = new Game.Tools.ToolSystem
+                {
+                    activeTool = new Game.Tools.ToolBaseSystem { toolID = "Object Tool", brushing = true }
+                };
+                CreateGlobalUndoQueries(em, out var tempQ, out var zoneQ, out _, out var createdQ);
+                Entity treePrefab = MakeObjectPrefab(em, 52000);
+
+                for (int step = 0; step < 3; step++)
+                {
+                    Entity tree = MakeStaticObject(em, 52010 + step, treePrefab, new float3(step * 8f, 0f, 0f));
+                    em.AddComponentData(tree, new Game.Tools.Temp { m_Flags = Game.Tools.TempFlags.Create });
+                    UnityEngine.Time.frameCount = 2000 + step;
+                    globalUndo.OnPreApply(em, toolSys, delUndo, tempQ, zoneQ);
+                    em.RemoveComponent<Game.Tools.Temp>(tree);
+                    em.AddComponentData(tree, new Game.Common.Created());
+                    em.AddComponentData(tree, new Game.Common.Applied());
+                    globalUndo.OnPostApply(em, createdQ);
+                    em.RemoveComponent<Game.Common.Created>(tree);
+                    em.RemoveComponent<Game.Common.Applied>(tree);
+                }
+                globalUndo.FlushOpenStroke();
+
+                if (coalesce)
+                {
+                    GlobalUndoTransaction top = globalUndo.PeekTopTransaction();
+                    Check(globalUndo.HistoryDepth == 1 && top != null && top.CreatedEntities.Count == 3,
+                        "scenario 76 (coalesce=true): 3 brush frames merge into 1 transaction with 3 trees");
+                }
+                else
+                {
+                    Check(globalUndo.HistoryDepth == 3,
+                        "scenario 76 (coalesce=false): 3 brush frames stay 3 separate undo steps");
+                }
+            }
+        }
+        finally
+        {
+            Mod.Settings.CoalesceBrushStrokes = origCoalesce;
+        }
+    }
+
+    private static void ScenarioUpgradeDragCoalescingFirstWriteWins()
+    {
+        bool origCoalesce = Mod.Settings.CoalesceBrushStrokes;
+        try
+        {
+            Mod.Settings.CoalesceBrushStrokes = true;
+            var em = new EntityManager();
+            var globalUndo = new GlobalUndoManager();
+            var delUndo = new SnapshotReplay();
+            var terrainSys = new Game.Simulation.TerrainSystem();
+            var toolSys = new Game.Tools.ToolSystem
+            {
+                activeTool = new Game.Tools.ToolBaseSystem { toolID = "Upgrade Tool" }
+            };
+            CreateGlobalUndoQueries(em, out var tempQ, out var zoneQ, out _, out var createdQ);
+
+            Entity roadPrefab = em.Make(53000);
+            em.AddComponentData(roadPrefab, new Game.Prefabs.NetData());
+            Entity nA = MakeNetNodeWithPrefab(em, 53010, roadPrefab, new float3(0f, 0f, 0f));
+            Entity nB = MakeNetNodeWithPrefab(em, 53011, roadPrefab, new float3(100f, 0f, 0f));
+            Entity edge = MakeRoadEdge3D(em, 53020, roadPrefab, nA, nB, new float3(0f, 0f, 0f), new float3(100f, 0f, 0f));
+            Link(em, nA, edge);
+            Link(em, nB, edge);
+
+            // Frame 1 of drag: no Upgraded component -> General = WideSidewalk (1)
+            Entity tempMod1 = MakeRoadEdge3D(em, 53100, roadPrefab, nA, nB, new float3(0f, 0f, 0f), new float3(100f, 0f, 0f));
+            em.AddComponentData(tempMod1, new Game.Tools.Temp { m_Original = edge, m_Flags = Game.Tools.TempFlags.Modify | Game.Tools.TempFlags.Upgrade });
+            UnityEngine.Time.frameCount = 2100;
+            globalUndo.OnPreApply(em, toolSys, delUndo, tempQ, zoneQ);
+            em.AddComponentData(edge, new Game.Net.Upgraded
+            {
+                m_Flags = new Game.Prefabs.CompositionFlags { m_General = Game.Prefabs.CompositionFlags.General.Elevated }
+            });
+            em.DestroyEntity(tempMod1);
+            globalUndo.OnPostApply(em, createdQ);
+
+            // Frame 2 of same drag touches the SAME edge again: Elevated -> Elevated | Invert
+            Entity tempMod2 = MakeRoadEdge3D(em, 53101, roadPrefab, nA, nB, new float3(0f, 0f, 0f), new float3(100f, 0f, 0f));
+            em.AddComponentData(tempMod2, new Game.Tools.Temp { m_Original = edge, m_Flags = Game.Tools.TempFlags.Modify | Game.Tools.TempFlags.Upgrade });
+            UnityEngine.Time.frameCount = 2101;
+            globalUndo.OnPreApply(em, toolSys, delUndo, tempQ, zoneQ);
+            em.Set(edge, new Game.Net.Upgraded
+            {
+                m_Flags = new Game.Prefabs.CompositionFlags
+                {
+                    m_General = Game.Prefabs.CompositionFlags.General.Elevated | Game.Prefabs.CompositionFlags.General.Invert
+                }
+            });
+            em.DestroyEntity(tempMod2);
+            globalUndo.OnPostApply(em, createdQ);
+            globalUndo.FlushOpenStroke();
+
+            Check(globalUndo.HistoryDepth == 1, "scenario 77: multi-frame UpgradeTool drag coalesces into 1 step");
+            GlobalUndoTransaction top = globalUndo.PeekTopTransaction();
+            Check(top != null && top.InPlaceNetPatches.TryGetValue(edge, out InPlaceNetRecord patch) && !patch.HasUpgraded,
+                "scenario 77: First-Write-Wins keeps original pre-drag state (no Upgraded)");
+
+            Check(globalUndo.StartOrResumeUndo(UndoAssetMask.All, delUndo), "scenario 77: undo starts");
+            ReplayGlobalUndoToCompletion(em, globalUndo, delUndo, terrainSys);
+
+            string notice = globalUndo.GetSelectiveUiSnapshot(UndoAssetMask.All, delUndo).FinishedNotice;
+            Check(notice != "UndoRoadConflict" && !em.HasComponent<Game.Net.Upgraded>(edge),
+                "scenario 77: refreshed expected state passes Phase 0 and restores original un-upgraded state (" + notice + ")");
+        }
+        finally
+        {
+            Mod.Settings.CoalesceBrushStrokes = origCoalesce;
+        }
+    }
+
+    private static void ScenarioBuildAndInPlaceNetUndoRedoRoundTrip()
+    {
+        var em = new EntityManager();
+        var globalUndo = new GlobalUndoManager();
+        var delUndo = new SnapshotReplay();
+        var terrainSys = new Game.Simulation.TerrainSystem();
+        var toolSys = new Game.Tools.ToolSystem { activeTool = new Game.Tools.ToolBaseSystem { toolID = "Net Tool" } };
+        CreateGlobalUndoQueries(em, out var tempQ, out var zoneQ, out _, out var createdQ);
+
+        Entity roadPrefab = em.Make(54000);
+        em.AddComponentData(roadPrefab, new Game.Prefabs.NetData());
+
+        Entity nA = MakeNetNodeWithPrefab(em, 54010, roadPrefab, new float3(0f, 0f, 0f));
+        Entity nB = MakeNetNodeWithPrefab(em, 54011, roadPrefab, new float3(100f, 0f, 0f));
+        Entity existingEdge = MakeRoadEdge3D(em, 54020, roadPrefab, nA, nB, new float3(0f, 0f, 0f), new float3(100f, 0f, 0f));
+        Link(em, nA, existingEdge);
+        Link(em, nB, existingEdge);
+
+        // Build a branch (B -> D) and upgrade existingEdge in-place in the same step
+        Entity tempModExisting = MakeRoadEdge3D(em, 54100, roadPrefab, nA, nB, new float3(0f, 0f, 0f), new float3(100f, 0f, 0f));
+        em.AddComponentData(tempModExisting, new Game.Tools.Temp { m_Original = existingEdge, m_Flags = Game.Tools.TempFlags.Modify | Game.Tools.TempFlags.Upgrade });
+        Entity tempD = MakeNetNodeWithPrefab(em, 54101, roadPrefab, new float3(100f, 0f, 60f));
+        em.AddComponentData(tempD, new Game.Tools.Temp { m_Original = Entity.Null, m_Flags = Game.Tools.TempFlags.Create });
+        Entity tempBranch = MakeRoadEdge3D(em, 54102, roadPrefab, nB, tempD, new float3(100f, 0f, 0f), new float3(100f, 0f, 60f));
+        em.AddComponentData(tempBranch, new Game.Tools.Temp { m_Original = Entity.Null, m_Flags = Game.Tools.TempFlags.Create });
+        em.AddComponentData(tempBranch, new Game.Common.PseudoRandomSeed { m_Seed = 777 });
+
+        UnityEngine.Time.frameCount = 2200;
+        globalUndo.OnPreApply(em, toolSys, delUndo, tempQ, zoneQ);
+        em.AddComponentData(existingEdge, new Game.Net.Upgraded
+        {
+            m_Flags = new Game.Prefabs.CompositionFlags { m_General = Game.Prefabs.CompositionFlags.General.Elevated }
+        });
+        em.DestroyEntity(tempModExisting);
+        foreach (Entity c in new[] { tempD, tempBranch })
+        {
+            em.RemoveComponent<Game.Tools.Temp>(c);
+            em.AddComponentData(c, new Game.Common.Created());
+            em.AddComponentData(c, new Game.Common.Applied());
+        }
+        Link(em, nB, tempBranch);
+        Link(em, tempD, tempBranch);
+        globalUndo.OnPostApply(em, createdQ);
+        globalUndo.FlushOpenStroke();
+        em.RemoveComponent<Game.Common.Created>(tempD);
+        em.RemoveComponent<Game.Common.Created>(tempBranch);
+
+        // 1. Undo
+        Check(globalUndo.StartOrResumeUndo(UndoAssetMask.All, delUndo), "scenario 78: Undo 1 starts");
+        ReplayGlobalUndoToCompletion(em, globalUndo, delUndo, terrainSys);
+        if (em.Exists(tempBranch) && em.HasComponent<Game.Common.Deleted>(tempBranch))
+        {
+            Unlink(em, nB, tempBranch);
+            Unlink(em, tempD, tempBranch);
+            em.DestroyEntity(tempBranch);
+        }
+        Check(!em.HasComponent<Game.Net.Upgraded>(existingEdge), "scenario 78: Undo 1 removes Upgraded from existingEdge");
+        Check(globalUndo.CanRedo(UndoAssetMask.All) && globalUndo.RedoHistoryDepth == 1,
+            "scenario 78: Redo stack populated after Undo 1");
+
+        // 2. Redo -> rebuilds branch & re-applies Upgraded
+        var permCreatedQ = em.CreateEntityQuery(
+            ComponentType.ReadOnly<Game.Common.Created>(),
+            ComponentType.ReadOnly<Game.Prefabs.PrefabRef>(),
+            ComponentType.Exclude<Game.Common.Deleted>(),
+            ComponentType.Exclude<Game.Tools.Temp>());
+        Check(globalUndo.StartOrResumeRedo(UndoAssetMask.All, delUndo), "scenario 78: Redo 1 starts");
+        var barrier = new Game.Tools.ToolOutputBarrier();
+        Entity rebuiltBranch = Entity.Null;
+        for (int iter = 0; iter < 20; iter++)
+        {
+            barrier.ClearBuffer();
+            UnityEngine.Time.frameCount++;
+            bool ticked = globalUndo.TickReplay(em, barrier, terrainSys, null, null, null, delUndo, out bool completed, isLeftHandTraffic: false);
+            List<Entity> newlyCreated = barrier.CurrentBuffer != null ? ReplayBarrier(em, barrier.CurrentBuffer) : new List<Entity>();
+            if (barrier.CurrentBuffer != null) ApplyGlobalUndoEcb(em, barrier.CurrentBuffer);
+            if (newlyCreated.Count > 0)
+            {
+                rebuiltBranch = newlyCreated[0];
+                em.AddComponentData(rebuiltBranch, new Game.Common.PseudoRandomSeed { m_Seed = 777 });
+                em.AddComponentData(rebuiltBranch, new Game.Common.Created());
+                globalUndo.Remaps.Observe(em, permCreatedQ, UnityEngine.Time.frameCount);
+            }
+            if (completed || !ticked) break;
+        }
+        for (int f = 0; f < 5 && globalUndo.Remaps.HasPending; f++)
+        {
+            UnityEngine.Time.frameCount++;
+            globalUndo.Remaps.Observe(em, permCreatedQ, UnityEngine.Time.frameCount);
+        }
+        Check(rebuiltBranch != Entity.Null && em.Exists(rebuiltBranch), "scenario 78: Redo 1 rebuilt branch");
+        Check(em.HasComponent<Game.Net.Upgraded>(existingEdge), "scenario 78: Redo 1 re-applied Upgraded to existingEdge");
+        Check(globalUndo.HistoryDepth == 1 && !globalUndo.CanRedo(UndoAssetMask.All),
+            "scenario 78: Redo 1 pushed symmetric Undo back onto history stack");
+
+        // 3. Second Undo -> deletes remapped rebuiltBranch & removes Upgraded again
+        Check(globalUndo.StartOrResumeUndo(UndoAssetMask.All, delUndo), "scenario 78: Undo 2 starts");
+        ReplayGlobalUndoToCompletion(em, globalUndo, delUndo, terrainSys);
+        Check(em.HasComponent<Game.Common.Deleted>(rebuiltBranch), "scenario 78: Undo 2 deletes remapped branch");
+        Check(!em.HasComponent<Game.Net.Upgraded>(existingEdge), "scenario 78: Undo 2 restores un-upgraded state again");
+    }
+
+    private static void ScenarioBulldozeAndBulkDeleteRedoRoundTrip()
+    {
+        // Case A: Bulldoze Building Undo -> Redo -> Undo via EntityRemapTable
+        {
+            var em = new EntityManager();
+            var globalUndo = new GlobalUndoManager();
+            var delUndo = new SnapshotReplay();
+            var terrainSys = new Game.Simulation.TerrainSystem();
+            var toolSys = new Game.Tools.ToolSystem { activeTool = new Game.Tools.ToolBaseSystem { toolID = "Bulldoze Tool" } };
+            CreateGlobalUndoQueries(em, out var tempQ, out var zoneQ, out _, out var createdQ);
+
+            Entity bldPrefab = MakeObjectPrefab(em, 55000);
+            Entity bld = MakeStaticObject(em, 55010, bldPrefab, new float3(30f, 0f, 40f), building: true);
+            em.AddComponentData(bld, new Game.Common.PseudoRandomSeed { m_Seed = 888 });
+            Entity tDel = em.Make(55020);
+            em.AddComponentData(tDel, new Game.Tools.Temp { m_Original = bld, m_Flags = Game.Tools.TempFlags.Delete });
+
+            UnityEngine.Time.frameCount = 2300;
+            globalUndo.OnPreApply(em, toolSys, delUndo, tempQ, zoneQ);
+            em.DestroyEntity(bld);
+            em.DestroyEntity(tDel);
+            globalUndo.OnPostApply(em, createdQ);
+            globalUndo.FlushOpenStroke();
+
+            // Undo 1: rebuilds bld into fresh entity (without Applied, matching ModificationEnd permanent spawns)
+            var permCreatedQ = em.CreateEntityQuery(
+                ComponentType.ReadOnly<Game.Common.Created>(),
+                ComponentType.ReadOnly<Game.Prefabs.PrefabRef>(),
+                ComponentType.Exclude<Game.Common.Deleted>(),
+                ComponentType.Exclude<Game.Tools.Temp>());
+            Check(globalUndo.StartOrResumeUndo(UndoAssetMask.All, delUndo), "scenario 79A: Undo 1 starts");
+            var barrier = new Game.Tools.ToolOutputBarrier();
+            Entity rebuiltBld = Entity.Null;
+            for (int iter = 0; iter < 15; iter++)
+            {
+                barrier.ClearBuffer();
+                UnityEngine.Time.frameCount++;
+                bool ticked = globalUndo.TickReplay(em, barrier, terrainSys, null, null, null, delUndo, out bool completed, isLeftHandTraffic: false);
+                var defs = ReadEmittedComponents<Game.Tools.ObjectDefinition>(barrier.CurrentBuffer);
+                if (defs.Count == 1)
+                {
+                    rebuiltBld = em.CreateEntity();
+                    em.AddComponentData(rebuiltBld, new Game.Prefabs.PrefabRef { m_Prefab = bldPrefab });
+                    em.AddComponentData(rebuiltBld, new Game.Objects.Transform { m_Position = defs[0].m_Position, m_Rotation = defs[0].m_Rotation });
+                    em.AddComponentData(rebuiltBld, new Game.Buildings.Building());
+                    em.AddComponentData(rebuiltBld, new Game.Common.PseudoRandomSeed { m_Seed = 888 });
+                    em.AddComponentData(rebuiltBld, new Game.Common.Created());
+                    globalUndo.Remaps.Observe(em, permCreatedQ, UnityEngine.Time.frameCount);
+                }
+                if (completed || !ticked) break;
+            }
+            for (int f = 0; f < 5 && globalUndo.Remaps.HasPending; f++)
+            {
+                UnityEngine.Time.frameCount++;
+                globalUndo.Remaps.Observe(em, permCreatedQ, UnityEngine.Time.frameCount);
+            }
+            Check(rebuiltBld != Entity.Null && globalUndo.CanRedo(UndoAssetMask.All),
+                "scenario 79A: Undo 1 rebuilt building and queued Redo");
+
+            // Redo 1: deletes rebuiltBld and preserves its snapshot for Undo 2
+            Check(globalUndo.StartOrResumeRedo(UndoAssetMask.All, delUndo), "scenario 79A: Redo 1 starts");
+            ReplayGlobalUndoToCompletion(em, globalUndo, delUndo, terrainSys);
+            Check(em.HasComponent<Game.Common.Deleted>(rebuiltBld), "scenario 79A: Redo 1 deleted rebuilt building");
+            em.DestroyEntity(rebuiltBld);
+            Check(globalUndo.HistoryDepth == 1, "scenario 79A: Undo 2 restored to history stack after Redo 1");
+
+            // Undo 2: rebuilds it again
+            Check(globalUndo.StartOrResumeUndo(UndoAssetMask.All, delUndo), "scenario 79A: Undo 2 starts");
+            var createdDefs = new List<Game.Tools.CreationDefinition>();
+            ReplayGlobalUndoToCompletion(em, globalUndo, delUndo, terrainSys, createdDefs);
+            Check(createdDefs.Any(d => d.m_Prefab == bldPrefab), "scenario 79A: Undo 2 emits building rebuild again");
+        }
+
+        // Case B: BulkDelete Undo -> CanRedo true (verifies BulkDelete Redo guard fix)
+        {
+            var em = new EntityManager();
+            var globalUndo = new GlobalUndoManager();
+            var delUndo = new SnapshotReplay();
+            var terrainSys = new Game.Simulation.TerrainSystem();
+            CreateGlobalUndoQueries(em, out _, out _, out _, out var createdQ);
+
+            Entity propPrefab = MakeObjectPrefab(em, 55100);
+            Entity prop = MakeStaticObject(em, 55101, propPrefab, new float3(10f, 0f, 10f));
+            em.AddComponentData(prop, new Game.Common.PseudoRandomSeed { m_Seed = 999 });
+            globalUndo.PushBulkDelete(delUndo.CaptureDetachedSnapshot(em, Cascade.Plan(em, new[] { prop })));
+            em.DestroyEntity(prop);
+
+            var permCreatedQ = em.CreateEntityQuery(
+                ComponentType.ReadOnly<Game.Common.Created>(),
+                ComponentType.ReadOnly<Game.Prefabs.PrefabRef>(),
+                ComponentType.Exclude<Game.Common.Deleted>(),
+                ComponentType.Exclude<Game.Tools.Temp>());
+            Check(globalUndo.StartOrResumeUndo(UndoAssetMask.All, delUndo), "scenario 79B: BulkDelete Undo starts");
+            var barrier = new Game.Tools.ToolOutputBarrier();
+            Entity rebuiltProp = Entity.Null;
+            for (int iter = 0; iter < 15; iter++)
+            {
+                barrier.ClearBuffer();
+                UnityEngine.Time.frameCount++;
+                bool ticked = globalUndo.TickReplay(em, barrier, terrainSys, null, null, null, delUndo, out bool completed, isLeftHandTraffic: false);
+                var defs = ReadEmittedComponents<Game.Tools.ObjectDefinition>(barrier.CurrentBuffer);
+                if (defs.Count == 1)
+                {
+                    rebuiltProp = em.CreateEntity();
+                    em.AddComponentData(rebuiltProp, new Game.Prefabs.PrefabRef { m_Prefab = propPrefab });
+                    em.AddComponentData(rebuiltProp, new Game.Objects.Transform { m_Position = defs[0].m_Position, m_Rotation = defs[0].m_Rotation });
+                    em.AddComponentData(rebuiltProp, new Game.Common.PseudoRandomSeed { m_Seed = 999 });
+                    em.AddComponentData(rebuiltProp, new Game.Common.Created());
+                    globalUndo.Remaps.Observe(em, permCreatedQ, UnityEngine.Time.frameCount);
+                }
+                if (completed || !ticked) break;
+            }
+            for (int f = 0; f < 5 && globalUndo.Remaps.HasPending; f++)
+            {
+                UnityEngine.Time.frameCount++;
+                globalUndo.Remaps.Observe(em, permCreatedQ, UnityEngine.Time.frameCount);
+            }
+
+            Check(globalUndo.CanRedo(UndoAssetMask.All),
+                "scenario 79B: CanRedo is true after BulkDelete Undo (uses CreatedEntities rather than DeletedSnapshot)");
+            Check(globalUndo.StartOrResumeRedo(UndoAssetMask.All, delUndo), "scenario 79B: BulkDelete Redo starts");
+            ReplayGlobalUndoToCompletion(em, globalUndo, delUndo, terrainSys);
+            Check(em.HasComponent<Game.Common.Deleted>(rebuiltProp), "scenario 79B: BulkDelete Redo deletes rebuilt prop");
+        }
+    }
+
+    private static void ScenarioZoneAndTerrainUndoRedoRoundTrip()
+    {
+        var em = new EntityManager();
+        var globalUndo = new GlobalUndoManager();
+        var delUndo = new SnapshotReplay();
+        var toolSys = new Game.Tools.ToolSystem { activeTool = new Game.Tools.ToolBaseSystem { toolID = "Zone Tool" } };
+        CreateGlobalUndoQueries(em, out var tempQ, out var zoneQ, out var brushQ, out var createdQ);
+
+        // Step 1: Zone paint (1 -> 3)
+        var block = new Game.Zones.Block { m_Size = new int2(2, 1) };
+        Entity zoneBlock = em.Make(56010);
+        em.AddComponentData(zoneBlock, block);
+        var cells = em.AddBuffer<Game.Zones.Cell>(zoneBlock);
+        cells.Add(new Game.Zones.Cell { m_Zone = new Game.Zones.ZoneType { m_Index = 1 } });
+        cells.Add(new Game.Zones.Cell { m_Zone = new Game.Zones.ZoneType { m_Index = 1 } });
+
+        Entity zoneTemp = em.Make(56011);
+        em.AddComponentData(zoneTemp, block);
+        em.AddComponentData(zoneTemp, new Game.Tools.Temp { m_Original = zoneBlock });
+        var proposed = em.AddBuffer<Game.Zones.Cell>(zoneTemp);
+        proposed.Add(new Game.Zones.Cell { m_Zone = new Game.Zones.ZoneType { m_Index = 3 } });
+        proposed.Add(new Game.Zones.Cell { m_Zone = new Game.Zones.ZoneType { m_Index = 1 } });
+
+        UnityEngine.Time.frameCount = 2400;
+        globalUndo.OnPreApply(em, toolSys, delUndo, tempQ, zoneQ);
+        cells[0] = proposed[0];
+        em.DestroyEntity(zoneTemp);
+        globalUndo.OnPostApply(em, createdQ);
+        globalUndo.FlushOpenStroke();
+
+        Check(globalUndo.StartOrResumeUndo(UndoAssetMask.All, delUndo), "scenario 80 (zone): Undo starts");
+        ReplayGlobalUndoToCompletion(em, globalUndo, delUndo, null);
+        Check(cells[0].m_Zone.m_Index == 1 && globalUndo.CanRedo(UndoAssetMask.All),
+            "scenario 80 (zone): Undo restored cell to 1 and populated Redo");
+        Check(globalUndo.StartOrResumeRedo(UndoAssetMask.All, delUndo), "scenario 80 (zone): Redo starts");
+        ReplayGlobalUndoToCompletion(em, globalUndo, delUndo, null);
+        Check(cells[0].m_Zone.m_Index == 3 && globalUndo.HistoryDepth == 1,
+            "scenario 80 (zone): Redo re-applied cell to 3 and restored Undo");
+        Check(globalUndo.StartOrResumeUndo(UndoAssetMask.All, delUndo), "scenario 80 (zone): Undo 2 starts");
+        ReplayGlobalUndoToCompletion(em, globalUndo, delUndo, null);
+        Check(cells[0].m_Zone.m_Index == 1, "scenario 80 (zone): Undo 2 toggles cell back to 1");
+
+        // Step 2: Terrain brush (10000 -> 25000) Undo -> Redo -> Undo
+        globalUndo.ClearHistory(delUndo);
+        const int res = 128;
+        var heights = new ushort[res * res];
+        Array.Fill(heights, (ushort)10000);
+        var terrainSys = new Game.Simulation.TerrainSystem
+        {
+            heightmap = new UnityEngine.Texture { width = res, height = res },
+            Data = new Game.Simulation.TerrainHeightData
+            {
+                isCreated = true,
+                resolution = new int3(res, 65535, res),
+                offset = float3.zero,
+                scale = new float3(1f, 1f, 1f),
+                heights = new Unity.Collections.NativeArray<ushort>(heights),
+            },
+        };
+        var waterSys = new Game.Simulation.WaterSystem();
+        Entity shiftPrefab = em.Make(56100);
+        em.AddComponentData(shiftPrefab, new Game.Prefabs.TerraformingData
+        {
+            m_Type = Game.Prefabs.TerraformingType.Shift,
+            m_Target = Game.Prefabs.TerraformingTarget.Height,
+        });
+        Entity brush = em.Make(56101);
+        em.AddComponentData(brush, new Game.Prefabs.PrefabRef { m_Prefab = shiftPrefab });
+        em.AddComponentData(brush, new Game.Tools.Temp { m_Flags = Game.Tools.TempFlags.Create });
+        em.AddComponentData(brush, new Game.Tools.Brush { m_Tool = shiftPrefab, m_Position = new float3(32f, 0f, 32f), m_Size = 16f, m_Strength = 0.5f });
+        toolSys.activeTool.toolID = "Terrain Tool";
+        UnityEngine.Time.frameCount = 2420;
+        globalUndo.OnPreApply(em, toolSys, delUndo, tempQ, zoneQ, brushQ, terrainSys);
+        terrainSys.Data.heights[32 * res + 32] = 25000;
+        em.DestroyEntity(brush);
+        globalUndo.OnPostApply(em, createdQ);
+        globalUndo.FlushOpenStroke();
+
+        void MirrorCopyTextureIntoCpuHeights()
+        {
+            if (UnityEngine.Graphics.LastCopiedPixels == null) return;
+            for (int y = 0; y < UnityEngine.Graphics.LastCopyHeight; y++)
+            {
+                for (int x = 0; x < UnityEngine.Graphics.LastCopyWidth; x++)
+                {
+                    terrainSys.Data.heights[(UnityEngine.Graphics.LastDstY + y) * res + (UnityEngine.Graphics.LastDstX + x)] =
+                        UnityEngine.Graphics.LastCopiedPixels[y * UnityEngine.Graphics.LastCopyWidth + x];
+                }
+            }
+        }
+
+        UnityEngine.Graphics.ResetCopyTracking();
+        Check(globalUndo.StartOrResumeUndo(UndoAssetMask.All, delUndo), "scenario 80 (terrain): Undo starts");
+        var tBarrier = new Game.Tools.ToolOutputBarrier();
+        for (int iter = 0; iter < 5; iter++)
+        {
+            tBarrier.ClearBuffer();
+            bool ticked = globalUndo.TickReplay(em, tBarrier, terrainSys, waterSys, null, null, delUndo, out bool completed, isLeftHandTraffic: false);
+            UnityEngine.Time.frameCount++;
+            if (completed || !ticked) break;
+        }
+        MirrorCopyTextureIntoCpuHeights();
+        Check(terrainSys.Data.heights[32 * res + 32] == 10000 && globalUndo.CanRedo(UndoAssetMask.All),
+            "scenario 80 (terrain): Undo restored height 10000 and captured modified height 25000 for Redo");
+
+        UnityEngine.Graphics.ResetCopyTracking();
+        Check(globalUndo.StartOrResumeRedo(UndoAssetMask.All, delUndo), "scenario 80 (terrain): Redo starts");
+        for (int iter = 0; iter < 5; iter++)
+        {
+            tBarrier.ClearBuffer();
+            bool ticked = globalUndo.TickReplay(em, tBarrier, terrainSys, waterSys, null, null, delUndo, out bool completed, isLeftHandTraffic: false);
+            UnityEngine.Time.frameCount++;
+            if (completed || !ticked) break;
+        }
+        MirrorCopyTextureIntoCpuHeights();
+        Check(terrainSys.Data.heights[32 * res + 32] == 25000 && globalUndo.HistoryDepth == 1,
+            "scenario 80 (terrain): Redo re-applied modified height 25000 and pushed back to Undo history");
+    }
+
+    private static void ScenarioRedoInvalidationAndSafetyGuards()
+    {
+        bool origEnableRedo = Mod.Settings.EnableRedo;
+        try
+        {
+            // Part A: New player action after Undo clears Redo stack
+            var em = new EntityManager();
+            var globalUndo = new GlobalUndoManager();
+            var delUndo = new SnapshotReplay();
+            var terrainSys = new Game.Simulation.TerrainSystem();
+            var toolSys = new Game.Tools.ToolSystem { activeTool = new Game.Tools.ToolBaseSystem { toolID = "Object Tool" } };
+            CreateGlobalUndoQueries(em, out var tempQ, out var zoneQ, out _, out var createdQ);
+            Entity propPrefab = MakeObjectPrefab(em, 57000);
+
+            Entity p1 = MakeStaticObject(em, 57010, propPrefab, new float3(0f, 0f, 0f));
+            em.AddComponentData(p1, new Game.Tools.Temp { m_Flags = Game.Tools.TempFlags.Create });
+            UnityEngine.Time.frameCount = 2500;
+            globalUndo.OnPreApply(em, toolSys, delUndo, tempQ, zoneQ);
+            em.RemoveComponent<Game.Tools.Temp>(p1);
+            em.AddComponentData(p1, new Game.Common.Created());
+            em.AddComponentData(p1, new Game.Common.Applied());
+            globalUndo.OnPostApply(em, createdQ);
+            globalUndo.FlushOpenStroke();
+            em.RemoveComponent<Game.Common.Created>(p1);
+            em.RemoveComponent<Game.Common.Applied>(p1);
+
+            Check(globalUndo.StartOrResumeUndo(UndoAssetMask.All, delUndo), "scenario 81A: Undo 1 starts");
+            ReplayGlobalUndoToCompletion(em, globalUndo, delUndo, terrainSys);
+            Check(globalUndo.RedoHistoryDepth == 1 && globalUndo.CanRedo(UndoAssetMask.All),
+                "scenario 81A: Redo stack has 1 entry after Undo");
+
+            // New player build clears Redo stack
+            Entity p2 = MakeStaticObject(em, 57011, propPrefab, new float3(20f, 0f, 0f));
+            em.AddComponentData(p2, new Game.Tools.Temp { m_Flags = Game.Tools.TempFlags.Create });
+            UnityEngine.Time.frameCount = 2520;
+            globalUndo.OnPreApply(em, toolSys, delUndo, tempQ, zoneQ);
+            em.RemoveComponent<Game.Tools.Temp>(p2);
+            em.AddComponentData(p2, new Game.Common.Created());
+            em.AddComponentData(p2, new Game.Common.Applied());
+            globalUndo.OnPostApply(em, createdQ);
+            globalUndo.FlushOpenStroke();
+            em.RemoveComponent<Game.Common.Created>(p2);
+            em.RemoveComponent<Game.Common.Applied>(p2);
+
+            Check(globalUndo.RedoHistoryDepth == 0 && !globalUndo.CanRedo(UndoAssetMask.All),
+                "scenario 81A: new action invalidates and clears the Redo stack immediately");
+
+            // Part B: Conflict or Stop abort discards partial inverse transaction (never pushes corrupt Redo)
+            globalUndo.ClearHistory(delUndo);
+            Entity roadPrefab = em.Make(57100);
+            em.AddComponentData(roadPrefab, new Game.Prefabs.NetData());
+            Entity nA = MakeNetNodeWithPrefab(em, 57110, roadPrefab, new float3(0f, 0f, 0f));
+            Entity nB = MakeNetNodeWithPrefab(em, 57111, roadPrefab, new float3(100f, 0f, 0f));
+            Entity road = MakeRoadEdge3D(em, 57120, roadPrefab, nA, nB, new float3(0f, 0f, 0f), new float3(100f, 0f, 0f));
+            Link(em, nA, road); Link(em, nB, road);
+            Entity tUp = MakeRoadEdge3D(em, 57121, roadPrefab, nA, nB, new float3(0f, 0f, 0f), new float3(100f, 0f, 0f));
+            em.AddComponentData(tUp, new Game.Tools.Temp { m_Original = road, m_Flags = Game.Tools.TempFlags.Modify | Game.Tools.TempFlags.Upgrade });
+            toolSys.activeTool.toolID = "Upgrade Tool";
+            UnityEngine.Time.frameCount = 2540;
+            globalUndo.OnPreApply(em, toolSys, delUndo, tempQ, zoneQ);
+            em.AddComponentData(road, new Game.Net.Upgraded { m_Flags = new Game.Prefabs.CompositionFlags { m_General = Game.Prefabs.CompositionFlags.General.Elevated } });
+            em.DestroyEntity(tUp);
+            globalUndo.OnPostApply(em, createdQ);
+            globalUndo.FlushOpenStroke();
+
+            // Mutate road externally to force UndoRoadConflict
+            em.Set(road, new Game.Net.Upgraded { m_Flags = new Game.Prefabs.CompositionFlags { m_General = Game.Prefabs.CompositionFlags.General.Invert } });
+            Check(globalUndo.StartOrResumeUndo(UndoAssetMask.All, delUndo), "scenario 81B: conflicted undo starts");
+            ReplayGlobalUndoToCompletion(em, globalUndo, delUndo, terrainSys);
+            Check(globalUndo.GetSelectiveUiSnapshot(UndoAssetMask.All, delUndo).FinishedNotice == "UndoRoadConflict" &&
+                  globalUndo.RedoHistoryDepth == 0,
+                "scenario 81B: UndoRoadConflict aborts cleanly without pushing corrupt Redo");
+
+            // StopActiveUndo mid-replay also discards pending inverse transaction
+            Entity p3 = MakeStaticObject(em, 57130, propPrefab, new float3(40f, 0f, 0f));
+            em.AddComponentData(p3, new Game.Tools.Temp { m_Flags = Game.Tools.TempFlags.Create });
+            toolSys.activeTool.toolID = "Object Tool";
+            UnityEngine.Time.frameCount = 2560;
+            globalUndo.OnPreApply(em, toolSys, delUndo, tempQ, zoneQ);
+            em.RemoveComponent<Game.Tools.Temp>(p3);
+            em.AddComponentData(p3, new Game.Common.Created());
+            em.AddComponentData(p3, new Game.Common.Applied());
+            globalUndo.OnPostApply(em, createdQ);
+            globalUndo.FlushOpenStroke();
+            em.RemoveComponent<Game.Common.Created>(p3);
+            em.RemoveComponent<Game.Common.Applied>(p3);
+
+            Check(globalUndo.StartOrResumeUndo(UndoAssetMask.All, delUndo), "scenario 81B: stop test undo starts");
+            var bStop = new Game.Tools.ToolOutputBarrier();
+            globalUndo.TickReplay(em, bStop, terrainSys, null, null, null, delUndo, out _, isLeftHandTraffic: false);
+            globalUndo.StopActiveUndo(delUndo);
+            Check(globalUndo.RedoHistoryDepth == 0, "scenario 81B: StopActiveUndo discards incomplete inverse Redo");
+
+            // Part C: EnableRedo = false prevents Redo capture and disables CanRedo
+            Mod.Settings.EnableRedo = false;
+            Entity p4 = MakeStaticObject(em, 57140, propPrefab, new float3(60f, 0f, 0f));
+            em.AddComponentData(p4, new Game.Tools.Temp { m_Flags = Game.Tools.TempFlags.Create });
+            UnityEngine.Time.frameCount = 2580;
+            globalUndo.OnPreApply(em, toolSys, delUndo, tempQ, zoneQ);
+            em.RemoveComponent<Game.Tools.Temp>(p4);
+            em.AddComponentData(p4, new Game.Common.Created());
+            em.AddComponentData(p4, new Game.Common.Applied());
+            globalUndo.OnPostApply(em, createdQ);
+            globalUndo.FlushOpenStroke();
+            em.RemoveComponent<Game.Common.Created>(p4);
+            em.RemoveComponent<Game.Common.Applied>(p4);
+
+            Check(globalUndo.StartOrResumeUndo(UndoAssetMask.All, delUndo), "scenario 81C: EnableRedo=false undo starts");
+            ReplayGlobalUndoToCompletion(em, globalUndo, delUndo, terrainSys);
+            Check(globalUndo.RedoHistoryDepth == 0 && !globalUndo.CanRedo(UndoAssetMask.All) &&
+                  !globalUndo.StartOrResumeRedo(UndoAssetMask.All, delUndo),
+                "scenario 81C: EnableRedo=false leaves Redo empty and rejects StartOrResumeRedo");
+        }
+        finally
+        {
+            Mod.Settings.EnableRedo = origEnableRedo;
+        }
+    }
 }

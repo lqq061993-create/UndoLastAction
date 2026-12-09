@@ -23,6 +23,7 @@ namespace UndoLastAction
             internal float3 Position;
             internal quaternion Rotation;
             internal Bezier4x3? Course;
+            internal bool IsArea;
             internal int SubmittedFrame;
             internal Entity Candidate;
             internal bool Ambiguous;
@@ -48,19 +49,37 @@ namespace UndoLastAction
                 Course = curve, SubmittedFrame = UnityEngine.Time.frameCount });
         }
 
+        internal void ExpectArea(Entity original, Entity prefab, int seed, float3 firstNodePos)
+        {
+            if (original == Entity.Null) return;
+            m_Pending.Add(new Request
+            {
+                Original = original,
+                Prefab = prefab,
+                Seed = unchecked((ushort)seed),
+                Position = firstNodePos,
+                IsArea = true,
+                SubmittedFrame = UnityEngine.Time.frameCount,
+            });
+        }
+
         internal void Observe(EntityManager manager, EntityQuery created, int frame)
         {
             if (!HasPending) return;
             using var entities = created.ToEntityArray(Allocator.Temp);
             foreach (Entity entity in entities)
             {
-                if (!manager.HasComponent<PseudoRandomSeed>(entity)) continue;
+                if (!manager.HasComponent<PrefabRef>(entity)) continue;
                 Entity prefab = manager.GetComponentData<PrefabRef>(entity).m_Prefab;
-                ushort seed = unchecked((ushort)manager.GetComponentData<PseudoRandomSeed>(entity).m_Seed);
+                bool hasSeed = manager.HasComponent<PseudoRandomSeed>(entity);
+                ushort seed = hasSeed ? unchecked((ushort)manager.GetComponentData<PseudoRandomSeed>(entity).m_Seed) : (ushort)0;
                 Request match = null;
                 foreach (Request request in m_Pending)
                 {
-                    if (request.Prefab != prefab || request.Seed != seed || request.Original == entity ||
+                    bool seedMatch = request.IsArea
+                        ? (!hasSeed || request.Seed == seed)
+                        : (hasSeed && request.Seed == seed);
+                    if (request.Prefab != prefab || !seedMatch || request.Original == entity ||
                         frame < request.SubmittedFrame || frame > request.SubmittedFrame + ObservationFrames ||
                         !MatchesGeometry(manager, entity, request)) continue;
                     if (match != null)
@@ -118,6 +137,13 @@ namespace UndoLastAction
                 Bezier4x3 expected = request.Course.Value;
                 return Near(live.a, expected.a, 0.25f) && Near(live.b, expected.b, 0.25f) &&
                        Near(live.c, expected.c, 0.25f) && Near(live.d, expected.d, 0.25f);
+            }
+
+            if (request.IsArea)
+            {
+                if (!manager.HasComponent<Game.Areas.Area>(entity) || !manager.HasBuffer<Game.Areas.Node>(entity)) return false;
+                var nodes = manager.GetBuffer<Game.Areas.Node>(entity, isReadOnly: true);
+                return nodes.Length > 0 && Near(nodes[0].m_Position, request.Position, 0.25f);
             }
 
             if (!manager.HasComponent<Game.Objects.Transform>(entity)) return false;
