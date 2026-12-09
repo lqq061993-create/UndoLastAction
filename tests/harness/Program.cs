@@ -125,9 +125,11 @@ internal static partial class HarnessProgram
         Run("scenario 85 (1.7.0f1 OverlayDistrict Create & Delete Undo -> Redo preserves policies while BulkDelete ignores districts)", ScenarioOverlayDistrictCreateDeleteUndoRedo);
         Run("scenario 86 (UndoTrackRelocate and UndoTrackAreaDistrict toggles isolate capture)", ScenarioRelocateAndDistrictTrackToggles);
         Run("scenario 87 (Consecutive undo resets heal attempts, Stage 1 skips internal LocalConnect nodes, Stage 2/3A refreshes SubAreas & purges ConnectedEdges)", ScenarioConsecutiveUndoRefreshAndSubAreaHeal);
+        Run("scenario 88 (Whole-building Temp mode emits 1 building per 2-frame cycle without Permanent/Deleted and isolates mixed road+building batches)", ScenarioWholeBuildingTempApplySingleAndConsecutive);
+        Run("scenario 89 (UndoReplaySystem + UndoTempGuardSystem zero Cost/Value, strip Warning/Error, guard foreign cursor defs, trigger ApplyMode.Apply, and skip healthy Stage 2 churn)", ScenarioTempBuildingApplyLifecycleAndGuard);
 
         Console.WriteLine(s_Failures == 0
-            ? "Undo harness: 87 scenarios, " + s_Checks + " checks passed"
+            ? "Undo harness: 89 scenarios, " + s_Checks + " checks passed"
             : "Undo harness: " + s_Failures + " of " + s_Checks + " checks failed");
         return s_Failures == 0 ? 0 : 1;
     }

@@ -52,6 +52,7 @@ namespace UndoLastAction
 
         // Stage 2 & Stage 3 tracking
         private readonly Dictionary<Entity, bool> m_UndoAccessRefreshBuildings = new Dictionary<Entity, bool>();
+        private readonly HashSet<Entity> m_TempAppliedBuildings = new HashSet<Entity>();
         private readonly List<Entity> m_Stage2PendingBuildings = new List<Entity>();
         private readonly Queue<Entity> m_IsolatedHealQueue = new Queue<Entity>();
         private readonly HashSet<Entity> m_IsolatedHealInQueue = new HashSet<Entity>();
@@ -564,16 +565,22 @@ namespace UndoLastAction
                             continue;
                         }
 
-                        MarkBuildingExternalHookup(
-                            ecb, marked, entity, includeUpgrades: true, includeInternalEdges: false,
-                            skipInternallyWiredLocalNodes: true,
-                            buildingLocalConnectNodes, buildingLocalConnectSet, directStreetEdges, directStreetEdgeSet);
+                        bool tempAppliedOnly = matchedRestored && target.RestoredViaTempApply && !matchedRoadNeighbor;
+                        if (!tempAppliedOnly)
+                        {
+                            MarkBuildingExternalHookup(
+                                ecb, marked, entity, includeUpgrades: true, includeInternalEdges: false,
+                                skipInternallyWiredLocalNodes: true,
+                                buildingLocalConnectNodes, buildingLocalConnectSet, directStreetEdges, directStreetEdgeSet);
+                        }
 
                         if (isBuilding)
                         {
                             m_UndoDiagBuildings.Add(entity);
                             bool expectsRoad = matchedRestored ? target.ExpectsRoad(EntityManager) : true;
                             m_UndoAccessRefreshBuildings[entity] = expectsRoad;
+                            if (tempAppliedOnly) m_TempAppliedBuildings.Add(entity);
+                            else m_TempAppliedBuildings.Remove(entity);
                             m_IsolatedHealAttempts.Remove(entity);
                             m_UndoAccessPassesRemaining = MaxUndoAccessRefreshPasses;
 
@@ -581,7 +588,7 @@ namespace UndoLastAction
                             else m_UndoDiagNeighborCount++;
 
                             bool noRoad = !HasLiveBuildingRoad(entity);
-                            if (matchedRestored || noRoad || HasAnyUnlinkedSpawnLocation(entity))
+                            if (!tempAppliedOnly && (matchedRestored || noRoad || HasAnyUnlinkedSpawnLocation(entity)))
                             {
                                 restoredBuildingEntries.Add(new RestoredBuildingEntry
                                 {
@@ -766,6 +773,10 @@ namespace UndoLastAction
                     {
                         continue;
                     }
+                    if (m_TempAppliedBuildings.Contains(building))
+                    {
+                        continue;
+                    }
                     if (emitted < MaxAccessRefreshPerChunk)
                     {
                         MarkBuildingInternalSubNetEdgesUpdated(batchEcb, batchMarked, building, includeUpgrades: true);
@@ -782,6 +793,8 @@ namespace UndoLastAction
                 return true;
             }
 
+            bool anyIssueFound = false;
+            bool allTempApplied = m_UndoAccessRefreshBuildings.Count > 0;
             foreach (var entry in m_UndoAccessRefreshBuildings)
             {
                 Entity building = entry.Key;
@@ -790,21 +803,29 @@ namespace UndoLastAction
                     continue;
                 }
 
+                bool isTempApplied = m_TempAppliedBuildings.Contains(building);
+                if (!isTempApplied) allTempApplied = false;
+
                 bool warned = HasBuildingConnectionWarning(building, carWarnPrefab, pedWarnPrefab, roadWarnPrefab);
                 bool missingRoad = entry.Value && !HasLiveBuildingRoad(building);
                 bool unlinkedSpawns = HasAnyUnlinkedSpawnLocation(building);
+                bool hasIssue = warned || missingRoad || unlinkedSpawns;
+                if (hasIssue) anyIssueFound = true;
 
                 if (firstPass)
                 {
-                    // Stage 2: Clean node-free refresh of all internal SubNet edges + SubAreas + SubObjects + spawns.
-                    MarkBuildingInternalSubNetEdgesUpdated(batchEcb, batchMarked, building, includeUpgrades: true);
-                    MarkBuildingSubAreasAndSubObjectsUpdated(batchEcb, batchMarked, building, includeUpgrades: true, includeSubObjects: true);
-                    MarkUpdated(batchEcb, batchMarked, building);
-                    MarkRecursiveSpawnLocationsUpdated(batchEcb, batchMarked, building, includeUpgrades: true);
+                    if (!isTempApplied || hasIssue)
+                    {
+                        // Stage 2: Clean node-free refresh of all internal SubNet edges + SubAreas + SubObjects + spawns.
+                        MarkBuildingInternalSubNetEdgesUpdated(batchEcb, batchMarked, building, includeUpgrades: true);
+                        MarkBuildingSubAreasAndSubObjectsUpdated(batchEcb, batchMarked, building, includeUpgrades: true, includeSubObjects: true);
+                        MarkUpdated(batchEcb, batchMarked, building);
+                        MarkRecursiveSpawnLocationsUpdated(batchEcb, batchMarked, building, includeUpgrades: true);
+                    }
                 }
                 else
                 {
-                    if (checkForIsolatedHeal && (warned || missingRoad || unlinkedSpawns) &&
+                    if (checkForIsolatedHeal && hasIssue &&
                         m_IsolatedHealQueue.Count < MaxIsolatedHealsPerBatch &&
                         (!m_IsolatedHealAttempts.TryGetValue(building, out int attempts) || attempts < MaxIsolatedHealAttemptsPerBuilding) &&
                         m_IsolatedHealInQueue.Add(building))
@@ -812,7 +833,7 @@ namespace UndoLastAction
                         m_IsolatedHealQueue.Enqueue(building);
                     }
 
-                    if (warned || missingRoad || unlinkedSpawns)
+                    if (hasIssue)
                     {
                         MarkBuildingSubAreasAndSubObjectsUpdated(batchEcb, batchMarked, building, includeUpgrades: true, includeSubObjects: true);
                         MarkUpdated(batchEcb, batchMarked, building);
@@ -821,9 +842,11 @@ namespace UndoLastAction
                 }
             }
 
-            if (m_UndoAccessPassesRemaining == 0 && m_IsolatedHealQueue.Count == 0 && m_PendingFinalizeBuilding == Entity.Null)
+            if ((allTempApplied && !anyIssueFound && m_IsolatedHealQueue.Count == 0 && m_PendingFinalizeBuilding == Entity.Null) ||
+                (m_UndoAccessPassesRemaining == 0 && m_IsolatedHealQueue.Count == 0 && m_PendingFinalizeBuilding == Entity.Null))
             {
                 m_UndoAccessRefreshBuildings.Clear();
+                m_TempAppliedBuildings.Clear();
                 m_IsolatedHealInQueue.Clear();
                 m_IsolatedHealAttempts.Clear();
                 return false;

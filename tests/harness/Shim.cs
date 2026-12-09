@@ -135,8 +135,24 @@ namespace Unity.Entities
             Exists(e) && m_Data[e].ContainsKey(typeof(T));
         public T GetComponentData<T>(Entity e) where T : struct, IComponentData => (T)m_Data[e][typeof(T)];
         public void Set<T>(Entity e, T value) where T : struct, IComponentData => m_Data[e][typeof(T)] = value;
+        public void SetComponentData<T>(Entity e, T value) where T : struct, IComponentData => m_Data[e][typeof(T)] = value;
         public void AddComponentData<T>(Entity e, T value) where T : struct, IComponentData => m_Data[e][typeof(T)] = value;
+        public void AddComponent<T>(Entity e) where T : struct, IComponentData => m_Data[e][typeof(T)] = default(T);
+        public void AddComponent<T>(EntityQuery query) where T : struct, IComponentData
+        {
+            using (var entities = query.ToEntityArray(Unity.Collections.Allocator.Temp))
+            {
+                for (int i = 0; i < entities.Length; i++) m_Data[entities[i]][typeof(T)] = default(T);
+            }
+        }
         public void RemoveComponent<T>(Entity e) where T : struct, IComponentData => m_Data[e].Remove(typeof(T));
+        public void RemoveComponent<T>(EntityQuery query) where T : struct, IComponentData
+        {
+            using (var entities = query.ToEntityArray(Unity.Collections.Allocator.Temp))
+            {
+                for (int i = 0; i < entities.Length; i++) m_Data[entities[i]].Remove(typeof(T));
+            }
+        }
         public bool HasBuffer<T>(Entity e) where T : struct, IBufferElementData =>
             Exists(e) && m_Data[e].ContainsKey(typeof(DynamicBuffer<T>));
         public DynamicBuffer<T> GetBuffer<T>(Entity e, bool isReadOnly = false) where T : struct, IBufferElementData =>
@@ -217,6 +233,14 @@ namespace Unity.Entities
             if (!m_Data.TryGetValue(e, out Dictionary<Type, object> components)) return;
             m_Data.Remove(e);
             m_Order.Remove(e);
+        }
+
+        public void DestroyEntity(EntityQuery query)
+        {
+            using (var entities = query.ToEntityArray(Unity.Collections.Allocator.Temp))
+            {
+                for (int i = 0; i < entities.Length; i++) DestroyEntity(entities[i]);
+            }
         }
     }
 

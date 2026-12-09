@@ -697,20 +697,27 @@ namespace Game.Tools
         }
     }
 
+    public struct Warning : IComponentData { }
+    public struct Error : IComponentData { }
+
     public class ToolBaseSystem
     {
         public string toolID = "Net Tool";
         public bool brushing;
-        public ApplyMode applyMode;
+        public ApplyMode applyMode { get; protected set; }
     }
 
     public sealed class ToolSystem
     {
         public ToolBaseSystem activeTool;
         public Game.GameMode actionMode = Game.GameMode.Game;
-        public ApplyMode applyMode;
+        public ApplyMode applyMode => activeTool != null ? activeTool.applyMode : ApplyMode.None;
+        public int FullUpdateRequests { get; private set; }
+        public void RequireFullUpdate() { FullUpdateRequests++; }
     }
 
+    public sealed class ToolOutputSystem { }
+    public sealed class CourseSplitSystem { }
     public sealed class ApplyObjectsSystem { }
     public sealed class ApplyNetSystem { }
     public sealed class ApplyAreasSystem { }

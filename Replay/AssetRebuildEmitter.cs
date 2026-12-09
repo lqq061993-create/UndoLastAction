@@ -272,7 +272,8 @@ namespace UndoLastAction
             EntityManager em,
             EntityCommandBuffer ecb,
             in UndoNetRecord rec,
-            in OwnerDefinition ownerDef)
+            in OwnerDefinition ownerDef,
+            bool useTempMode = false)
         {
             if (rec.Prefab == Entity.Null || !em.Exists(rec.Prefab) || !em.HasComponent<Game.Prefabs.NetData>(rec.Prefab))
             {
@@ -439,7 +440,7 @@ namespace UndoLastAction
             {
                 m_Prefab = rec.Prefab,
                 m_Owner = Entity.Null,
-                m_Flags = CreationFlags.Permanent,
+                m_Flags = useTempMode ? default(CreationFlags) : CreationFlags.Permanent,
                 m_RandomSeed = rec.Seed,
             });
             ecb.AddComponent(carrier, ownerDef);
@@ -447,7 +448,7 @@ namespace UndoLastAction
             if (rec.HasUpgraded) ecb.AddComponent(carrier, new Upgraded { m_Flags = rec.UpgradedFlags });
             if (rec.HasCustomColor) ecb.AddComponent(carrier, new NetCustomColorVariation { m_ColorSet = rec.CustomColor });
             ecb.AddComponent<Updated>(carrier);
-            ecb.AddComponent<Deleted>(carrier);
+            if (!useTempMode) ecb.AddComponent<Deleted>(carrier);
             return true;
         }
 
@@ -455,7 +456,8 @@ namespace UndoLastAction
             EntityManager em,
             EntityCommandBuffer ecb,
             in UndoAreaRecord rec,
-            in OwnerDefinition ownerDef)
+            in OwnerDefinition ownerDef,
+            bool useTempMode = false)
         {
             if (!ValidPrefab<Game.Prefabs.AreaData>(em, rec.Prefab) || rec.Nodes == null || rec.Nodes.Length < 3)
             {
@@ -467,7 +469,7 @@ namespace UndoLastAction
             {
                 m_Prefab = rec.Prefab,
                 m_Owner = Entity.Null,
-                m_Flags = CreationFlags.Permanent,
+                m_Flags = useTempMode ? default(CreationFlags) : CreationFlags.Permanent,
                 m_RandomSeed = rec.Seed,
             });
             ecb.AddComponent(carrier, ownerDef);
@@ -481,7 +483,7 @@ namespace UndoLastAction
                 nodes.Add(rec.Nodes[i]);
             }
             ecb.AddComponent<Updated>(carrier);
-            ecb.AddComponent<Deleted>(carrier);
+            if (!useTempMode) ecb.AddComponent<Deleted>(carrier);
             return true;
         }
 
@@ -490,14 +492,15 @@ namespace UndoLastAction
             EntityCommandBuffer ecb,
             in UndoUpgradeRecord upg,
             in UndoBuildingRecord parentBld,
-            in OwnerDefinition ownerDef)
+            in OwnerDefinition ownerDef,
+            bool useTempMode = false)
         {
             if (!ValidObject(em, upg.Prefab, upg.Position, upg.Rotation))
             {
                 return false;
             }
 
-            CreationFlags upgFlags = CreationFlags.Permanent | CreationFlags.Upgrade;
+            CreationFlags upgFlags = useTempMode ? CreationFlags.Upgrade : (CreationFlags.Permanent | CreationFlags.Upgrade);
             if (upg.HasElevation && (upg.ElevationFlags & ElevationFlags.Lowered) != 0)
             {
                 upgFlags |= CreationFlags.Lowered;
@@ -527,7 +530,7 @@ namespace UndoLastAction
                 m_PrefabSubIndex = -1,
             });
             ecb.AddComponent<Updated>(upgCarrier);
-            ecb.AddComponent<Deleted>(upgCarrier);
+            if (!useTempMode) ecb.AddComponent<Deleted>(upgCarrier);
             return true;
         }
 
@@ -649,13 +652,14 @@ namespace UndoLastAction
             UndoSnapshot snap,
             in UndoBuildingRecord building,
             ref PrefabSubNetEnv env,
+            bool useTempMode,
             out bool emittedSubNets)
         {
             emittedSubNets = false;
             int unitTotal = CountInlineBuildingUnitItems(building);
             bool rootValid = ValidObject(em, building.Prefab, building.Position, building.Rotation) &&
                              !OccupiedBeforeRestore(building.Prefab, building.Position) &&
-                             EmitBuildingRoot(em, ecb, snap, building);
+                             EmitBuildingRoot(em, ecb, snap, building, useTempMode);
             if (!rootValid)
             {
                 snap.SkippedCount += unitTotal;
@@ -671,7 +675,7 @@ namespace UndoLastAction
             {
                 for (int i = 0; i < building.SubAreas.Count; i++)
                 {
-                    if (EmitAreaRecordWithOwnerDef(em, ecb, building.SubAreas[i], bldOwnerDef)) restored++;
+                    if (EmitAreaRecordWithOwnerDef(em, ecb, building.SubAreas[i], bldOwnerDef, useTempMode)) restored++;
                     else skipped++;
                 }
             }
@@ -689,7 +693,8 @@ namespace UndoLastAction
                     building.PrefabSubNetCount,
                     ref env,
                     out int subRestored,
-                    out int subSkipped);
+                    out int subSkipped,
+                    useTempMode);
                 restored += subRestored;
                 skipped += subSkipped;
                 if (subRestored > 0) emittedSubNets = true;
@@ -698,7 +703,7 @@ namespace UndoLastAction
             {
                 for (int i = 0; i < building.SubNets.Count; i++)
                 {
-                    if (EmitSubNetWithOwnerDef(em, ecb, building.SubNets[i], bldOwnerDef))
+                    if (EmitSubNetWithOwnerDef(em, ecb, building.SubNets[i], bldOwnerDef, useTempMode))
                     {
                         restored++;
                         emittedSubNets = true;
@@ -712,7 +717,7 @@ namespace UndoLastAction
                 {
                     UndoUpgradeRecord upg = building.Upgrades[u];
                     if (!upg.IsPhysical) continue;
-                    if (!EmitUpgradeWithOwnerDef(em, ecb, upg, building, bldOwnerDef))
+                    if (!EmitUpgradeWithOwnerDef(em, ecb, upg, building, bldOwnerDef, useTempMode))
                     {
                         skipped += 1 + (upg.SubAreas != null ? upg.SubAreas.Count : 0) +
                                    (upg.PrefabSubNetCount > 0 ? upg.PrefabSubNetCount : (upg.SubNets != null ? upg.SubNets.Count : 0));
@@ -725,7 +730,7 @@ namespace UndoLastAction
                     {
                         for (int i = 0; i < upg.SubAreas.Count; i++)
                         {
-                            if (EmitAreaRecordWithOwnerDef(em, ecb, upg.SubAreas[i], upgOwnerDef)) restored++;
+                            if (EmitAreaRecordWithOwnerDef(em, ecb, upg.SubAreas[i], upgOwnerDef, useTempMode)) restored++;
                             else skipped++;
                         }
                     }
@@ -743,7 +748,8 @@ namespace UndoLastAction
                             upg.PrefabSubNetCount,
                             ref env,
                             out int upgRestored,
-                            out int upgSkipped);
+                            out int upgSkipped,
+                            useTempMode);
                         restored += upgRestored;
                         skipped += upgSkipped;
                         if (upgRestored > 0) emittedSubNets = true;
@@ -752,7 +758,7 @@ namespace UndoLastAction
                     {
                         for (int i = 0; i < upg.SubNets.Count; i++)
                         {
-                            if (EmitSubNetWithOwnerDef(em, ecb, upg.SubNets[i], upgOwnerDef))
+                            if (EmitSubNetWithOwnerDef(em, ecb, upg.SubNets[i], upgOwnerDef, useTempMode))
                             {
                                 restored++;
                                 emittedSubNets = true;
@@ -810,14 +816,14 @@ namespace UndoLastAction
             return true;
         }
 
-        private bool EmitBuildingRoot(EntityManager em, EntityCommandBuffer ecb, UndoSnapshot snapshot, in UndoBuildingRecord rec)
+        private bool EmitBuildingRoot(EntityManager em, EntityCommandBuffer ecb, UndoSnapshot snapshot, in UndoBuildingRecord rec, bool useTempMode = false)
         {
             if (rec.Prefab == Entity.Null || !em.Exists(rec.Prefab))
             {
                 return false;
             }
 
-            CreationFlags flags = CreationFlags.Permanent;
+            CreationFlags flags = useTempMode ? default(CreationFlags) : CreationFlags.Permanent;
             if (rec.HasElevation && (rec.ElevationFlags & ElevationFlags.Lowered) != 0)
             {
                 flags |= CreationFlags.Lowered;
@@ -853,7 +859,7 @@ namespace UndoLastAction
                 m_ColorVariationNumber = rec.HasColorVariation ? rec.ColorVariationNumber : (byte)0,
             });
             ecb.AddComponent<Updated>(carrier);
-            ecb.AddComponent<Deleted>(carrier);
+            if (!useTempMode) ecb.AddComponent<Deleted>(carrier);
             Remaps?.ExpectObject(rec.Original, rec.Prefab, rec.Seed, rec.Position, rec.Rotation);
             if (rec.Original != Entity.Null)
             {
@@ -865,7 +871,7 @@ namespace UndoLastAction
                     OwnerEntity = Entity.Null,
                 });
             }
-            snapshot.SubmittedBuildings.Add(new UndoBuildingRefreshTarget(rec.Prefab, rec.Position, rec.Rotation, snapshot.OperationId, rec.OriginalRoadEdge));
+            snapshot.SubmittedBuildings.Add(new UndoBuildingRefreshTarget(rec.Prefab, rec.Position, rec.Rotation, snapshot.OperationId, rec.OriginalRoadEdge, useTempMode));
             return true;
         }
 

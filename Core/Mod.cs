@@ -33,9 +33,10 @@ namespace UndoLastAction
             Settings.RegisterInOptionsUI();
 
             RuntimeActive = true;
-            updateSystem.UpdateAt<UndoReplaySystem>(SystemUpdatePhase.ToolUpdate);
+            updateSystem.UpdateBefore<UndoReplaySystem, Game.Tools.ToolOutputSystem>(SystemUpdatePhase.ToolUpdate);
             if (Compatibility.CanReplay)
             {
+                updateSystem.UpdateBefore<UndoTempGuardSystem, Game.Tools.CourseSplitSystem>(SystemUpdatePhase.PostTool);
                 updateSystem.UpdateAt<UndoRemapObserveSystem>(SystemUpdatePhase.ModificationEnd);
             }
             if (Compatibility.CanCapture)

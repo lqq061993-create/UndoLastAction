@@ -33,14 +33,16 @@ namespace UndoLastAction
         public readonly quaternion Rotation;
         public readonly string OperationId;
         public readonly Entity OriginalRoadEdge;
+        public readonly bool RestoredViaTempApply;
 
-        public UndoBuildingRefreshTarget(Entity prefab, float3 position, quaternion rotation, string operationId, Entity originalRoadEdge)
+        public UndoBuildingRefreshTarget(Entity prefab, float3 position, quaternion rotation, string operationId, Entity originalRoadEdge, bool restoredViaTempApply = false)
         {
             Prefab = prefab;
             Position = position;
             Rotation = rotation;
             OperationId = operationId;
             OriginalRoadEdge = originalRoadEdge;
+            RestoredViaTempApply = restoredViaTempApply;
         }
 
         public bool Matches(Entity prefab, float3 position, quaternion rotation)

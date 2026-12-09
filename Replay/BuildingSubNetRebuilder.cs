@@ -31,7 +31,8 @@ namespace UndoLastAction
             int expectedCount,
             ref PrefabSubNetEnv env,
             out int emittedCount,
-            out int skippedCount)
+            out int skippedCount,
+            bool useTempMode = false)
         {
             emittedCount = 0;
             skippedCount = 0;
@@ -236,7 +237,7 @@ namespace UndoLastAction
                 {
                     m_Prefab = sn.m_Prefab,
                     m_Owner = liveOwnerEntity,
-                    m_Flags = CreationFlags.Permanent,
+                    m_Flags = useTempMode ? default(CreationFlags) : CreationFlags.Permanent,
                     m_RandomSeed = seed,
                 });
                 if (liveOwnerEntity == Entity.Null)
@@ -277,7 +278,7 @@ namespace UndoLastAction
                     ecb.AddComponent(carrier, new Upgraded { m_Flags = sn.m_Upgrades });
                 }
                 ecb.AddComponent<Updated>(carrier);
-                ecb.AddComponent<Deleted>(carrier);
+                if (!useTempMode) ecb.AddComponent<Deleted>(carrier);
                 emittedCount++;
             }
 

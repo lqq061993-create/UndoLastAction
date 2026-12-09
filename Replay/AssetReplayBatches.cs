@@ -35,8 +35,24 @@ namespace UndoLastAction
         private int m_NextAllowedFrame;
         private int m_LastStepFrame = -1;
         private int m_LastObservedFrame = -1;
+        private bool m_TempBuildingEmittedThisStep;
         private readonly List<UndoBuildingRefreshTarget> m_PendingRefreshBuildings = new List<UndoBuildingRefreshTarget>();
         private readonly List<UndoNetRefreshTarget> m_PendingRefreshNets = new List<UndoNetRefreshTarget>();
+
+        /// <summary>
+        /// When enabled by <see cref="UndoReplaySystem"/>, each <see cref="UndoOperationKind.BuildingUnit"/>
+        /// is emitted as a standalone whole-building <c>Temp</c> batch (without <see cref="CreationFlags.Permanent"/>)
+        /// so vanilla <c>PostTool -> Modification1..End -> ApplyTool</c> wires its SubNets, SubAreas,
+        /// and street connections identically to native placement.
+        /// </summary>
+        internal bool UseTempModeForBuildingUnits { get; set; }
+
+        internal bool ConsumeTempBuildingEmitted()
+        {
+            if (!m_TempBuildingEmittedThisStep) return false;
+            m_TempBuildingEmittedThisStep = false;
+            return true;
+        }
 
         private UndoOperation? m_WaitingOperation;
         private int m_OwnerWaitStarted = -1;
@@ -162,6 +178,7 @@ namespace UndoLastAction
             m_Tracker.FailActive("UndoStopped");
             m_FrozenBatchCapture = null;
             m_WaitingOperation = null;
+            m_TempBuildingEmittedThisStep = false;
             m_OwnerWaitStarted = -1;
             InvalidateLiveSpatialCaches();
             m_ResolvedOwners.Clear();
@@ -191,6 +208,7 @@ namespace UndoLastAction
             m_OwnerIndex.Clear();
             m_OwnerIndexFrame = -1;
             m_WaitingOperation = null;
+            m_TempBuildingEmittedThisStep = false;
             m_NextAllowedFrame = 0;
             m_LastStepFrame = -1;
             m_PreExistingOwners.Clear();
@@ -221,6 +239,7 @@ namespace UndoLastAction
             m_OwnerIndex.Clear();
             m_OwnerIndexFrame = -1;
             m_WaitingOperation = null;
+            m_TempBuildingEmittedThisStep = false;
             m_BatchPolicy = new UndoBatchPolicy(snap.TotalCount);
             m_OwnerPrefabs.Clear();
             m_PreExistingOwners.Clear();
@@ -291,6 +310,7 @@ namespace UndoLastAction
             m_OwnerIndex.Clear();
             m_OwnerIndexFrame = -1;
             m_WaitingOperation = null;
+            m_TempBuildingEmittedThisStep = false;
             m_BatchPolicy = new UndoBatchPolicy(snap.TotalCount);
             m_OwnerPrefabs.Clear();
             m_PreExistingOwners.Clear();
@@ -365,6 +385,7 @@ namespace UndoLastAction
             out bool completed)
         {
             completed = false;
+            m_TempBuildingEmittedThisStep = false;
             if (!IsInProgress) return false;
             int frame = UnityEngine.Time.frameCount;
             if (frame != m_LastObservedFrame)
@@ -449,6 +470,17 @@ namespace UndoLastAction
                                 break;
                             }
                         }
+                    }
+
+                    bool tempBuildingRequest = UseTempModeForBuildingUnits && op.Kind == UndoOperationKind.BuildingUnit;
+                    if (tempBuildingRequest && attempted > 0)
+                    {
+                        // Give each whole-building Temp -> ApplyTool cycle its own clean frame so
+                        // unrelated roads/areas/other buildings never mix into the Temp batch.
+                        m_WaitingOperation = op;
+                        m_OwnerWaitStarted = -1;
+                        saturated = true;
+                        break;
                     }
 
                     if (nearEmittedSubNetBuilding ||
@@ -599,11 +631,15 @@ namespace UndoLastAction
                             break;
                         case UndoOperationKind.BuildingUnit:
                             handledCounts = true;
-                            valid = EmitBuildingUnit(em, ecb, snap, op.Building, ref env, out bool emittedSubNets);
+                            valid = EmitBuildingUnit(em, ecb, snap, op.Building, ref env, UseTempModeForBuildingUnits, out bool emittedSubNets);
                             if (emittedSubNets)
                             {
                                 emittedSubNetBuildingPositions ??= new List<float3>(4);
                                 emittedSubNetBuildingPositions.Add(op.Building.Position);
+                            }
+                            if (valid && UseTempModeForBuildingUnits)
+                            {
+                                m_TempBuildingEmittedThisStep = true;
                             }
                             break;
                     }
@@ -620,6 +656,11 @@ namespace UndoLastAction
                     attempted++;
                     if (buildingRequest) buildings++;
                     if (networkRequest) networks++;
+                    if (m_TempBuildingEmittedThisStep)
+                    {
+                        // Strictly one whole building per Temp -> ApplyTool cycle; Frame F+1 runs ApplyTool.
+                        break;
+                    }
                 }
             }
             finally
@@ -635,8 +676,8 @@ namespace UndoLastAction
             }
             double elapsedMs = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
             m_BatchPolicy.FinishBatch(elapsedMs, saturated || attempted == MaxRequestsPerStep, waiting);
-            int stepWait = m_BatchPolicy.FrameGap;
-            if (hitBoundary && (snap.ActiveMask & UndoAssetMask.Buildings) != 0 && snap.Nets.Count > 0 && snap.Buildings.Count > 0)
+            int stepWait = m_TempBuildingEmittedThisStep ? 2 : m_BatchPolicy.FrameGap;
+            if (!m_TempBuildingEmittedThisStep && hitBoundary && (snap.ActiveMask & UndoAssetMask.Buildings) != 0 && snap.Nets.Count > 0 && snap.Buildings.Count > 0)
             {
                 stepWait = Math.Max(stepWait, 5);
             }

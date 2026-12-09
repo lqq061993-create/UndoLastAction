@@ -1,9 +1,12 @@
+using System;
+using System.Reflection;
 using Colossal.Serialization.Entities;
 using Game;
 using Game.Common;
 using Game.Input;
 using Game.Simulation;
 using Game.Tools;
+using Unity.Collections;
 using Unity.Entities;
 using UnityEngine;
 
@@ -11,11 +14,18 @@ namespace UndoLastAction
 {
     public sealed class UndoReplaySystem : GameSystemBase
     {
+        private static readonly MethodInfo s_ApplyModeSetter =
+            typeof(ToolBaseSystem).GetProperty("applyMode", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetSetMethod(nonPublic: true);
+
         internal readonly GlobalUndoManager History = new GlobalUndoManager();
         internal readonly SnapshotReplay Snapshots = new SnapshotReplay();
         internal ToolSystem Tools { get; private set; }
         private ToolOutputBarrier m_Barrier;
         private EntityQuery m_Carriers;
+        private EntityQuery m_TempCarriers;
+        private EntityQuery m_TempEntities;
+        private EntityQuery m_WarningTemps;
+        private EntityQuery m_ErrorTemps;
         private ConnectionRefreshCoordinator m_Refresh;
         private OrphanCarrierCleanup m_Cleanup;
         private BulkDeleteCaptureHost m_BulkCapture;
@@ -24,10 +34,17 @@ namespace UndoLastAction
         private ProxyAction m_Pause;
         private ProxyAction m_Stop;
         private int m_LastWriteFrame = -1;
+        private bool m_TempCyclePendingApply;
+        private int m_TempEmitFrame = -1;
+        private int m_TempApplyFrame = -1;
+        private bool m_TempRequireToolRefresh;
 
         internal bool InputBlocked { get; set; }
         internal bool CanUse => Mod.RuntimeActive && Tools != null && (Tools.actionMode & GameMode.GameOrEditor) != 0;
+        internal bool IsTempGuardActiveForFrame(int frame) => m_TempEmitFrame == frame || m_TempApplyFrame == frame;
         internal bool SuppressCapture => History.HasActiveUndo || History.Remaps.HasPending ||
+            m_TempCyclePendingApply || m_TempEmitFrame == UnityEngine.Time.frameCount ||
+            m_TempApplyFrame == UnityEngine.Time.frameCount ||
             m_LastWriteFrame == UnityEngine.Time.frameCount || (m_BulkCapture?.IsSubmitting ?? false);
         internal bool YieldsToTool
         {
@@ -39,9 +56,12 @@ namespace UndoLastAction
         }
 
         internal bool HasPendingWrites => History.HasActiveUndo || History.Remaps.HasPending ||
+            m_TempCyclePendingApply || m_TempEmitFrame == UnityEngine.Time.frameCount ||
+            m_TempApplyFrame == UnityEngine.Time.frameCount ||
             (m_Refresh?.HasPending ?? false) || (m_Cleanup?.HasPending ?? false) || m_LastWriteFrame == UnityEngine.Time.frameCount;
         internal bool CanStart => CanUse && Compatibility.CanReplay && !YieldsToTool &&
-            !(m_BulkCapture?.BlocksReplay ?? false) && !History.Remaps.HasPending && !History.IsReplaying;
+            !(m_BulkCapture?.BlocksReplay ?? false) && !History.Remaps.HasPending && !History.IsReplaying &&
+            !m_TempCyclePendingApply;
         internal UndoAssetMask SelectedCategories => Mod.Settings?.BuildUndoMask() ?? UndoAssetMask.All;
 
         protected override void OnCreate()
@@ -57,6 +77,26 @@ namespace UndoLastAction
                 {
                     All = new[] { ComponentType.ReadOnly<UndoRestoreCarrier>(), ComponentType.ReadOnly<CreationDefinition>() },
                     None = new[] { ComponentType.ReadOnly<Updated>(), ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() },
+                });
+                m_TempCarriers = GetEntityQuery(new EntityQueryDesc
+                {
+                    All = new[] { ComponentType.ReadOnly<UndoRestoreCarrier>(), ComponentType.ReadOnly<CreationDefinition>() },
+                    None = new[] { ComponentType.ReadOnly<Deleted>() },
+                });
+                m_TempEntities = GetEntityQuery(new EntityQueryDesc
+                {
+                    All = new[] { ComponentType.ReadWrite<Temp>() },
+                    None = new[] { ComponentType.ReadOnly<Deleted>() },
+                });
+                m_WarningTemps = GetEntityQuery(new EntityQueryDesc
+                {
+                    All = new[] { ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Warning>() },
+                    None = new[] { ComponentType.ReadOnly<Deleted>() },
+                });
+                m_ErrorTemps = GetEntityQuery(new EntityQueryDesc
+                {
+                    All = new[] { ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Error>() },
+                    None = new[] { ComponentType.ReadOnly<Deleted>() },
                 });
             }
             Snapshots.Remaps = History.Remaps;
@@ -87,6 +127,10 @@ namespace UndoLastAction
             m_Refresh = new ConnectionRefreshCoordinator(World);
             m_Cleanup = new OrphanCarrierCleanup();
             m_LastWriteFrame = -1;
+            m_TempCyclePendingApply = false;
+            m_TempEmitFrame = -1;
+            m_TempApplyFrame = -1;
+            m_TempRequireToolRefresh = false;
             InputBlocked = false;
             SetEnabled(m_Undo, false);
             SetEnabled(m_Redo, false);
@@ -129,21 +173,38 @@ namespace UndoLastAction
             ProcessHotkeys();
             if (m_Barrier == null) return;
 
+            int frame = UnityEngine.Time.frameCount;
+            if (m_TempCyclePendingApply)
+            {
+                CompletePendingTempBuildingApply(frame);
+                return;
+            }
+
             bool hadReplay = History.IsReplaying;
             bool hasRefresh = Compatibility.CanReplay && m_Refresh.HasPending;
             bool hasCleanup = Compatibility.CanReplay && m_Cleanup.HasPending;
-            if (!hadReplay && !hasRefresh && !hasCleanup) return;
+            if (!hadReplay && !hasRefresh && !hasCleanup)
+            {
+                if (m_TempRequireToolRefresh)
+                {
+                    m_TempRequireToolRefresh = false;
+                    Tools?.RequireFullUpdate();
+                }
+                return;
+            }
 
             Dependency.Complete();
             if (hasRefresh || hasCleanup)
             {
-                m_LastWriteFrame = UnityEngine.Time.frameCount;
+                m_LastWriteFrame = frame;
                 m_Refresh.Advance(m_Barrier);
             }
 
             if (hadReplay)
             {
-                m_LastWriteFrame = UnityEngine.Time.frameCount;
+                m_LastWriteFrame = frame;
+                ToolBaseSystem activeTool = Tools?.activeTool;
+                Snapshots.UseTempModeForBuildingUnits = s_ApplyModeSetter != null && activeTool != null;
                 var cityConfig = World.GetExistingSystemManaged<Game.City.CityConfigurationSystem>();
                 History.TickReplay(EntityManager, m_Barrier, World.GetExistingSystemManaged<TerrainSystem>(),
                     World.GetExistingSystemManaged<WaterSystem>(),
@@ -151,11 +212,99 @@ namespace UndoLastAction
                     World.GetExistingSystemManaged<Game.Net.SearchSystem>(),
                     Snapshots, out bool completed,
                     cityConfig != null && cityConfig.leftHandTraffic);
-                if (completed) m_Refresh.Schedule(Snapshots, History);
+                if (Snapshots.ConsumeTempBuildingEmitted())
+                {
+                    m_TempCyclePendingApply = true;
+                    m_TempEmitFrame = frame;
+                    TrySetToolApplyMode(activeTool, ApplyMode.Clear);
+                }
+                if (completed)
+                {
+                    m_Refresh.Schedule(Snapshots, History);
+                    if (m_TempRequireToolRefresh && !m_TempCyclePendingApply)
+                    {
+                        m_TempRequireToolRefresh = false;
+                        Tools?.RequireFullUpdate();
+                    }
+                }
             }
 
-            if (Compatibility.CanReplay && (hadReplay || hasCleanup))
+            if (Compatibility.CanReplay && (hadReplay || hasCleanup) && !m_TempCyclePendingApply)
                 m_Cleanup.Advance(EntityManager, m_Carriers, m_Barrier, hadReplay);
+        }
+
+        private void CompletePendingTempBuildingApply(int frame)
+        {
+            Dependency.Complete();
+            m_LastWriteFrame = frame;
+            m_TempCyclePendingApply = false;
+            m_TempApplyFrame = frame;
+
+            // Zero Temp cost & value so ToolApplySystem deducts $0 and does not credit/penalize PlayerMoney.
+            if (!m_TempEntities.IsEmptyIgnoreFilter)
+            {
+                using (NativeArray<Entity> temps = m_TempEntities.ToEntityArray(Allocator.Temp))
+                {
+                    for (int i = 0; i < temps.Length; i++)
+                    {
+                        Entity e = temps[i];
+                        Temp t = EntityManager.GetComponentData<Temp>(e);
+                        if (t.m_Cost != 0 || t.m_Value != 0)
+                        {
+                            t.m_Cost = 0;
+                            t.m_Value = 0;
+                            EntityManager.SetComponentData(e, t);
+                        }
+                    }
+                }
+            }
+
+            // Strip Warning & Error directly before ToolOutputSystem runs ApplyTool so ToolApplySystem
+            // never deletes warning-tagged Temp entities during promotion.
+            if (!m_WarningTemps.IsEmptyIgnoreFilter)
+            {
+                EntityManager.RemoveComponent<Warning>(m_WarningTemps);
+            }
+            if (!m_ErrorTemps.IsEmptyIgnoreFilter)
+            {
+                EntityManager.RemoveComponent<Error>(m_ErrorTemps);
+            }
+
+            // Clean up Frame F's UndoRestoreCarrier CreationDefinitions safely via Deleted (idempotent with
+            // any active tool's DestroyDefinitions ECB in ToolOutputBarrier) and strip Updated so they cannot re-run.
+            if (!m_TempCarriers.IsEmptyIgnoreFilter)
+            {
+                EntityManager.RemoveComponent<Updated>(m_TempCarriers);
+                EntityManager.AddComponent<Deleted>(m_TempCarriers);
+            }
+
+            ToolBaseSystem activeTool = Tools?.activeTool;
+            if (!m_TempEntities.IsEmptyIgnoreFilter && activeTool != null && TrySetToolApplyMode(activeTool, ApplyMode.Apply))
+            {
+                m_TempRequireToolRefresh = true;
+                return;
+            }
+
+            if (activeTool != null)
+            {
+                TrySetToolApplyMode(activeTool, ApplyMode.Clear);
+            }
+            StatusLogger.Write($"[State: undo-temp-apply-skipped, Frame: {frame}, HasTemps: {!m_TempEntities.IsEmptyIgnoreFilter}, HasTool: {activeTool != null}]");
+        }
+
+        private static bool TrySetToolApplyMode(ToolBaseSystem tool, ApplyMode mode)
+        {
+            if (tool == null || s_ApplyModeSetter == null) return false;
+            try
+            {
+                s_ApplyModeSetter.Invoke(tool, new object[] { mode });
+                return true;
+            }
+            catch (Exception ex)
+            {
+                StatusLogger.Write($"[State: undo-temp-applymode-error, Mode: {mode}, Error: {ex.GetType().Name}]");
+                return false;
+            }
         }
 
         private void ProcessHotkeys()

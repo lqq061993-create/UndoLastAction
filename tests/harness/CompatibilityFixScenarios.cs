@@ -2378,4 +2378,319 @@ internal static partial class HarnessProgram
         Check(refresh.IsolatedHealQueueCount == 1,
             "scenario 87: previously healed building cleanly re-enters Stage 3A heal queue after consecutive undo");
     }
+
+    private static void ScenarioWholeBuildingTempApplySingleAndConsecutive()
+    {
+        var em = new EntityManager();
+        var replay = new SnapshotReplay { UseTempModeForBuildingUnits = true };
+        var terrainSys = new Game.Simulation.TerrainSystem
+        {
+            Data = new Game.Simulation.TerrainHeightData { isCreated = true, HeightSampler = pos => 10f + pos.x * 0.1f },
+        };
+
+        Entity bldPrefabA = MakeObjectPrefab(em, 59100);
+        Entity bldPrefabB = MakeObjectPrefab(em, 59101);
+        Entity upgPrefab = MakeObjectPrefab(em, 59102);
+        Entity areaPrefab = MakeAreaPrefab(em, 59103);
+        Entity flatNetPrefab = MakeNetPrefab(em, 59104);
+        em.Set(flatNetPrefab, new Game.Prefabs.NetGeometryData { m_Flags = Game.Net.GeometryFlags.FlattenTerrain });
+        Entity groundNetPrefab = MakeNetPrefab(em, 59105);
+
+        em.Buffer(bldPrefabA,
+            new Game.Prefabs.SubNet
+            {
+                m_Prefab = flatNetPrefab,
+                m_Curve = new Colossal.Mathematics.Bezier4x3(new float3(0f, 0f, 0f), new float3(2f, 0f, 0f), new float3(4f, 0f, 0f), new float3(6f, 0f, 0f)),
+                m_NodeIndex = new int2(0, 1),
+                m_ParentMesh = new int2(-1, -1),
+            },
+            new Game.Prefabs.SubNet
+            {
+                m_Prefab = groundNetPrefab,
+                m_Curve = new Colossal.Mathematics.Bezier4x3(new float3(6f, 0f, 0f), new float3(8f, 0f, 0f), new float3(10f, 0f, 0f), new float3(12f, 0f, 0f)),
+                m_NodeIndex = new int2(1, 2),
+                m_ParentMesh = new int2(-1, -1),
+            });
+        em.Buffer(upgPrefab,
+            new Game.Prefabs.SubNet
+            {
+                m_Prefab = groundNetPrefab,
+                m_Curve = new Colossal.Mathematics.Bezier4x3(new float3(0f, 0f, 0f), new float3(1f, 0f, 0f), new float3(2f, 0f, 0f), new float3(3f, 0f, 0f)),
+                m_NodeIndex = new int2(0, 1),
+                m_ParentMesh = new int2(-1, -1),
+            });
+        em.Buffer(bldPrefabB,
+            new Game.Prefabs.SubNet
+            {
+                m_Prefab = flatNetPrefab,
+                m_Curve = new Colossal.Mathematics.Bezier4x3(new float3(0f, 0f, 0f), new float3(2f, 0f, 0f), new float3(4f, 0f, 0f), new float3(6f, 0f, 0f)),
+                m_NodeIndex = new int2(0, 1),
+                m_ParentMesh = new int2(-1, -1),
+            });
+
+        // Building A (with SubArea, 2 PrefabSubNets, physical Upgrade + upgrade SubArea + upgrade PrefabSubNet)
+        Entity bldA = MakeStaticObject(em, 59110, bldPrefabA, new float3(20f, 12f, 20f), building: true);
+        Entity bldAArea = em.Make(59111);
+        em.AddComponentData(bldAArea, new Game.Prefabs.PrefabRef { m_Prefab = areaPrefab });
+        em.AddComponentData(bldAArea, new Game.Areas.Area());
+        em.AddComponentData(bldAArea, new Game.Common.Owner { m_Owner = bldA });
+        em.Buffer(bldAArea,
+            new Game.Areas.Node { m_Position = new float3(15f, 12f, 15f) },
+            new Game.Areas.Node { m_Position = new float3(25f, 12f, 15f) },
+            new Game.Areas.Node { m_Position = new float3(25f, 12f, 25f) });
+        em.Buffer(bldA, new Game.Areas.SubArea { m_Area = bldAArea });
+        em.Buffer(bldA, new Game.Net.SubNet());
+
+        Entity upgA = MakeStaticObject(em, 59112, upgPrefab, new float3(24f, 12f, 22f), building: false);
+        em.AddComponentData(upgA, new Game.Buildings.ServiceUpgrade());
+        em.AddComponentData(upgA, new Game.Common.Owner { m_Owner = bldA });
+        Entity upgAArea = em.Make(59113);
+        em.AddComponentData(upgAArea, new Game.Prefabs.PrefabRef { m_Prefab = areaPrefab });
+        em.AddComponentData(upgAArea, new Game.Areas.Area());
+        em.AddComponentData(upgAArea, new Game.Common.Owner { m_Owner = upgA });
+        em.Buffer(upgAArea,
+            new Game.Areas.Node { m_Position = new float3(23f, 12f, 21f) },
+            new Game.Areas.Node { m_Position = new float3(26f, 12f, 21f) },
+            new Game.Areas.Node { m_Position = new float3(26f, 12f, 24f) });
+        em.Buffer(upgA, new Game.Areas.SubArea { m_Area = upgAArea });
+        em.Buffer(upgA, new Game.Net.SubNet());
+        em.Buffer(bldA, new Game.Buildings.InstalledUpgrade { m_Upgrade = upgA });
+        em.Buffer(bldA, new Game.Objects.SubObject { m_SubObject = upgA });
+
+        // Building B (separate building far away, should STILL get its own isolated 2-frame Temp cycle)
+        Entity bldB = MakeStaticObject(em, 59120, bldPrefabB, new float3(200f, 30f, 200f), building: true);
+        em.Buffer(bldB, new Game.Net.SubNet());
+
+        var roots = new HashSet<Entity> { bldA, bldB };
+        var submitted = new HashSet<Entity> { bldA, bldAArea, upgA, upgAArea, bldB };
+        var plan = new DeletionPlan(roots, submitted, new HashSet<Entity>(), new HashSet<Entity>(), new HashSet<Entity>(), new Dictionary<Entity, Entity>());
+        replay.CaptureBeforeDelete(em, plan);
+        em.DestroyEntity(bldAArea);
+        em.DestroyEntity(upgAArea);
+        em.DestroyEntity(upgA);
+        em.DestroyEntity(bldA);
+        em.DestroyEntity(bldB);
+
+        UnityEngine.Time.frameCount = 4000;
+        Check(replay.StartUndo(UndoAssetMask.Buildings), "scenario 88: StartUndo succeeds");
+
+        // Frame F (4000): emits ONLY Building A whole unit (root + SubArea + 2 SubNets + physical upgrade + upg SubArea + upg SubNet = 7 defs)
+        var ecbF = new EntityCommandBuffer();
+        Check(replay.Step(em, ecbF, terrainSys, null, false, out bool doneF) && !doneF,
+            "scenario 88: Frame F emits Building A and does not complete early");
+        Check(replay.ConsumeTempBuildingEmitted(),
+            "scenario 88: Frame F signals ConsumeTempBuildingEmitted() == true");
+        Check(!replay.ConsumeTempBuildingEmitted(),
+            "scenario 88: ConsumeTempBuildingEmitted() resets after consumption");
+
+        var frameFDefs = new List<Entity>();
+        foreach (var cmd in ecbF.Commands)
+        {
+            if (cmd.Kind == EntityCommandBuffer.Kind.Create) frameFDefs.Add(cmd.Entity);
+        }
+        bool allHaveCarrier = true;
+        bool nonePermanent = true;
+        bool noneDeleted = true;
+        bool allUpdated = true;
+        bool sawBldA = false;
+        bool sawBldB = false;
+        foreach (Entity d in frameFDefs)
+        {
+            bool hasCarrier = ecbF.Commands.Any(c => c.Entity == d && c.Type == typeof(UndoRestoreCarrier));
+            bool hasUpdated = ecbF.Commands.Any(c => c.Entity == d && c.Type == typeof(Game.Common.Updated));
+            bool hasDeleted = ecbF.Commands.Any(c => c.Entity == d && c.Type == typeof(Game.Common.Deleted));
+            var cdefCmd = ecbF.Commands.FirstOrDefault(c => c.Entity == d && c.Type == typeof(Game.Tools.CreationDefinition));
+            if (!hasCarrier) allHaveCarrier = false;
+            if (!hasUpdated) allUpdated = false;
+            if (hasDeleted) noneDeleted = false;
+            if (cdefCmd != null)
+            {
+                var cdef = (Game.Tools.CreationDefinition)cdefCmd.Value;
+                if ((cdef.m_Flags & Game.Tools.CreationFlags.Permanent) != 0) nonePermanent = false;
+                if (cdef.m_Prefab == bldPrefabA) sawBldA = true;
+                if (cdef.m_Prefab == bldPrefabB) sawBldB = true;
+            }
+        }
+        Check(frameFDefs.Count == 7 && sawBldA && !sawBldB,
+            "scenario 88: Frame F emits all 7 Building A unit items and isolates Building B");
+        Check(allHaveCarrier && allUpdated && nonePermanent && noneDeleted,
+            "scenario 88: all Building A Temp definitions carry UndoRestoreCarrier+Updated with zero Permanent and zero Deleted");
+
+        // Frame F+1 (4001): strictly reserved for ApplyTool -> Step() must wait
+        UnityEngine.Time.frameCount = 4001;
+        var ecbF1 = new EntityCommandBuffer();
+        Check(!replay.Step(em, ecbF1, terrainSys, null, false, out bool doneF1) && !doneF1 && ecbF1.Commands.Count == 0,
+            "scenario 88: Frame F+1 waits for ApplyTool without emitting Building B");
+
+        // Frame F+2 (4002): emits Building B whole unit (root + 1 SubNet = 2 defs)
+        UnityEngine.Time.frameCount = 4002;
+        var ecbF2 = new EntityCommandBuffer();
+        Check(replay.Step(em, ecbF2, terrainSys, null, false, out bool doneF2) && !doneF2,
+            "scenario 88: Frame F+2 emits Building B");
+        Check(replay.ConsumeTempBuildingEmitted(),
+            "scenario 88: Frame F+2 signals ConsumeTempBuildingEmitted() == true");
+        int bDefs = ecbF2.Commands.Count(c => c.Kind == EntityCommandBuffer.Kind.Create);
+        bool bHasPermanent = ecbF2.Commands.Any(c => c.Type == typeof(Game.Tools.CreationDefinition) &&
+            (((Game.Tools.CreationDefinition)c.Value).m_Flags & Game.Tools.CreationFlags.Permanent) != 0);
+        bool bHasDeleted = ecbF2.Commands.Any(c => c.Type == typeof(Game.Common.Deleted));
+        Check(bDefs == 2 && !bHasPermanent && !bHasDeleted,
+            "scenario 88: Building B emits 2 Temp definitions with zero Permanent and zero Deleted");
+
+        // Frame F+3 (4003): reserved for Building B's ApplyTool
+        UnityEngine.Time.frameCount = 4003;
+        var ecbF3 = new EntityCommandBuffer();
+        Check(!replay.Step(em, ecbF3, terrainSys, null, false, out bool doneF3) && !doneF3,
+            "scenario 88: Frame F+3 waits for Building B ApplyTool");
+
+        // Frame F+4 (4004): completes snapshot & marks queued building targets RestoredViaTempApply == true
+        UnityEngine.Time.frameCount = 4004;
+        var ecbF4 = new EntityCommandBuffer();
+        Check(replay.Step(em, ecbF4, terrainSys, null, false, out bool doneF4) && doneF4,
+            "scenario 88: Frame F+4 completes snapshot cleanly after both 2-frame Temp cycles");
+        var refreshTargets = new List<UndoBuildingRefreshTarget>();
+        Check(replay.TryConsumeConnectionRefresh(refreshTargets, null) &&
+              refreshTargets.Count == 2 &&
+              refreshTargets.All(t => t.RestoredViaTempApply),
+            "scenario 88: queued refresh targets are flagged RestoredViaTempApply == true");
+    }
+
+    private static void ScenarioTempBuildingApplyLifecycleAndGuard()
+    {
+        bool prevRuntime = Mod.RuntimeActive;
+        var prevReplay = Mod.Replay;
+        try
+        {
+            Mod.RuntimeActive = true;
+
+            var world = new World();
+            var em = world.EntityManager;
+            var tools = world.GetOrCreateSystemManaged<Game.Tools.ToolSystem>();
+            var activeTool = new Game.Tools.ToolBaseSystem { toolID = "Bulldoze Tool" };
+            tools.activeTool = activeTool;
+            tools.actionMode = Game.GameMode.Game;
+
+            var replaySys = world.GetOrCreateSystemManaged<UndoReplaySystem>();
+            var guardSys = world.GetOrCreateSystemManaged<UndoTempGuardSystem>();
+            replaySys.CreateForTest();
+            guardSys.CreateForTest();
+
+            // Record a single bulldozed building through the standard OnPreApply -> OnPostApply flow
+            CreateGlobalUndoQueries(em, out var tempQ, out var zoneQ, out _, out var createdQ);
+            Entity bldPrefab = MakeObjectPrefab(em, 59200);
+            Entity bld = MakeStaticObject(em, 59210, bldPrefab, new float3(40f, 10f, 40f), building: true);
+            em.Buffer(bld, new Game.Net.SubNet());
+            Entity tempDel = MakeStaticObject(em, 59211, bldPrefab, new float3(40f, 10f, 40f), building: true);
+            em.AddComponentData(tempDel, new Game.Tools.Temp { m_Original = bld, m_Flags = Game.Tools.TempFlags.Delete });
+
+            UnityEngine.Time.frameCount = 4990;
+            replaySys.History.OnPreApply(em, tools, replaySys.Snapshots, tempQ, zoneQ);
+            em.DestroyEntity(tempDel);
+            em.DestroyEntity(bld);
+            replaySys.History.OnPostApply(em, createdQ);
+            replaySys.History.FlushOpenStroke();
+            Check(replaySys.History.HistoryDepth == 1, "scenario 89: recorded bulldozed building into History");
+
+            // Pre-existing foreign cursor definition from Bulldoze Tool on Frame F (5000)
+            Entity foreignDefF = em.Make(59220);
+            em.AddComponentData(foreignDefF, new Game.Tools.CreationDefinition
+            {
+                m_Original = em.Make(59221),
+                m_Flags = Game.Tools.CreationFlags.Delete,
+            });
+            em.AddComponentData(foreignDefF, new Game.Common.Updated());
+
+            UnityEngine.Time.frameCount = 5000;
+            Check(replaySys.RequestUndo(), "scenario 89: RequestUndo starts single-building Temp undo");
+            replaySys.UpdateForTest();
+
+            Check(activeTool.applyMode == Game.Tools.ApplyMode.Clear,
+                "scenario 89: Frame F forces activeTool.applyMode = ApplyMode.Clear to flush stray cursor Temps");
+            Check(replaySys.SuppressCapture && replaySys.IsTempGuardActiveForFrame(5000),
+                "scenario 89: Frame F enables SuppressCapture and PostTool TempGuard");
+
+            // Simulate ToolOutputBarrier playback of Frame F definitions into EntityManager
+            var barrier = world.GetOrCreateSystemManaged<Game.Tools.ToolOutputBarrier>();
+            Entity undoCarrier = Entity.Null;
+            foreach (var cmd in barrier.CurrentBuffer.Commands)
+            {
+                if (cmd.Kind == EntityCommandBuffer.Kind.Create)
+                {
+                    em.RawCreate(cmd.Entity.Index);
+                    undoCarrier = cmd.Entity;
+                }
+                else if (cmd.Kind == EntityCommandBuffer.Kind.AddComponent)
+                {
+                    em.Components(cmd.Entity)[cmd.Type] = cmd.Value;
+                }
+            }
+            Check(undoCarrier != Entity.Null && em.HasComponent<UndoRestoreCarrier>(undoCarrier),
+                "scenario 89: Frame F materialized UndoRestoreCarrier CreationDefinition");
+
+            // PostTool UndoTempGuardSystem on Frame F destroys foreign cursor definition while keeping UndoRestoreCarrier
+            guardSys.UpdateForTest();
+            Check(!em.Exists(foreignDefF) && em.Exists(undoCarrier),
+                "scenario 89: PostTool UndoTempGuardSystem destroys foreign Bulldoze CreationDefinition and preserves UndoRestoreCarrier");
+
+            // Simulate Modification1..End producing Temp building + touched street Temp with Cost, Warning, and Error
+            Entity tempBld = MakeStaticObject(em, 59230, bldPrefab, new float3(40f, 10f, 40f), building: true);
+            em.AddComponentData(tempBld, new Game.Tools.Temp { m_Flags = Game.Tools.TempFlags.Create, m_Cost = 75000, m_Value = 75000 });
+            em.AddComponentData(tempBld, new Game.Tools.Warning());
+            em.AddComponentData(tempBld, new Game.Tools.Error());
+
+            Entity tempStreet = em.Make(59231);
+            em.AddComponentData(tempStreet, new Game.Tools.Temp { m_Flags = Game.Tools.TempFlags.Modify, m_Cost = 1200, m_Value = 1200 });
+            em.AddComponentData(tempStreet, new Game.Tools.Warning());
+
+            // Frame F+1 (5001): UndoReplaySystem strips Warning/Error, zeroes Cost/Value, marks carrier Deleted, and sets ApplyMode.Apply
+            UnityEngine.Time.frameCount = 5001;
+            Entity foreignDefF1 = em.Make(59232);
+            em.AddComponentData(foreignDefF1, new Game.Tools.CreationDefinition { m_Flags = Game.Tools.CreationFlags.Delete });
+
+            replaySys.UpdateForTest();
+            Check(replaySys.SuppressCapture && replaySys.IsTempGuardActiveForFrame(5001),
+                "scenario 89: Frame F+1 keeps SuppressCapture active and arms PostTool TempGuard");
+            Check(activeTool.applyMode == Game.Tools.ApplyMode.Apply,
+                "scenario 89: Frame F+1 sets activeTool.applyMode = ApplyMode.Apply for native ToolOutputSystem promotion");
+            Check(em.GetComponentData<Game.Tools.Temp>(tempBld).m_Cost == 0 &&
+                  em.GetComponentData<Game.Tools.Temp>(tempBld).m_Value == 0 &&
+                  em.GetComponentData<Game.Tools.Temp>(tempStreet).m_Cost == 0 &&
+                  em.GetComponentData<Game.Tools.Temp>(tempStreet).m_Value == 0,
+                "scenario 89: Frame F+1 zeroes m_Cost and m_Value on all Temp entities before ApplyTool");
+            Check(!em.HasComponent<Game.Tools.Warning>(tempBld) &&
+                  !em.HasComponent<Game.Tools.Error>(tempBld) &&
+                  !em.HasComponent<Game.Tools.Warning>(tempStreet),
+                "scenario 89: Frame F+1 strips Warning and Error from all Temp entities before ApplyTool");
+            Check(em.HasComponent<Game.Common.Deleted>(undoCarrier) && !em.HasComponent<Game.Common.Updated>(undoCarrier),
+                "scenario 89: Frame F+1 marks UndoRestoreCarrier Deleted and strips Updated safely");
+
+            // PostTool on Frame F+1 wipes any cursor tool CreationDefinition emitted during Frame F+1
+            guardSys.UpdateForTest();
+            Check(!em.Exists(foreignDefF1),
+                "scenario 89: PostTool UndoTempGuardSystem strips foreign Frame F+1 CreationDefinition");
+
+            // ConnectionRefreshCoordinator: healthy Temp-applied building incurs ZERO Stage 2 Updated churn
+            var refresh = new ConnectionRefreshCoordinator(world);
+            Entity healthyBld = MakeStaticObject(em, 59240, bldPrefab, new float3(40f, 10f, 40f), building: true);
+            Entity streetEdge = em.Make(59241);
+            em.AddComponentData(streetEdge, new Game.Net.Edge());
+            em.Set(healthyBld, new Game.Buildings.Building { m_RoadEdge = streetEdge });
+            const System.Reflection.BindingFlags bf = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            ((Dictionary<Entity, bool>)typeof(ConnectionRefreshCoordinator).GetField("m_UndoAccessRefreshBuildings", bf).GetValue(refresh))[healthyBld] = true;
+            ((HashSet<Entity>)typeof(ConnectionRefreshCoordinator).GetField("m_TempAppliedBuildings", bf).GetValue(refresh)).Add(healthyBld);
+            typeof(ConnectionRefreshCoordinator).GetField("m_UndoAccessPassesRemaining", bf).SetValue(refresh, 4);
+            typeof(ConnectionRefreshCoordinator).GetField("m_UndoDiagDelayFrames", bf).SetValue(refresh, 1);
+
+            barrier.ClearBuffer();
+            refresh.Advance(barrier);
+            Check(barrier.CurrentBuffer == null || barrier.CurrentBuffer.Commands.Count == 0,
+                "scenario 89: healthy Temp-applied building skips unnecessary Stage 2 Updated mutations and exits cleanly");
+
+            replaySys.DestroyForTest();
+        }
+        finally
+        {
+            Mod.RuntimeActive = prevRuntime;
+            Mod.Replay = prevReplay;
+        }
+    }
 }

@@ -34,7 +34,9 @@ namespace UndoLastAction
             new[]
             {
                 "Game.Tools.CreationDefinition", "Game.Tools.NetCourse", "Game.Tools.ObjectDefinition",
-                "Game.Tools.ToolOutputBarrier", "Game.Prefabs.PrefabRef", "Game.Net.SubNet",
+                "Game.Tools.ToolOutputBarrier", "Game.Tools.ToolOutputSystem", "Game.Tools.ToolBaseSystem",
+                "Game.Tools.CourseSplitSystem", "Game.Tools.Warning", "Game.Tools.Error",
+                "Game.Prefabs.PrefabRef", "Game.Net.SubNet",
                 "Game.Net.LocalConnect", "Game.Net.ConnectedNode", "Game.Net.SubReplacement",
                 "Game.Areas.SurfaceLayerData", "Game.Net.NetCustomColorVariation", "Game.Rendering.MeshColorVariation",
                 "Game.Tools.LocalNodeCache", "Game.Tools.Hidden",
