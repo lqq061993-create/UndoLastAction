@@ -743,6 +743,8 @@ namespace Game.Tools
         public int m_ParentMesh;
     }
 
+    public struct Hidden : IComponentData { }
+
     public sealed class ToolOutputBarrier
     {
         private EntityCommandBuffer m_Buffer;

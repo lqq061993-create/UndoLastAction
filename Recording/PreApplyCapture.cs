@@ -52,6 +52,7 @@ namespace UndoLastAction
             var deferredDeleteNetSeen = new HashSet<Entity>();
             var modifiedRoots = new List<Entity>();
             var modifiedSeen = new HashSet<Entity>();
+            var relocateRoots = new HashSet<Entity>();
             bool trackLegacyEntities = opts.TrackBuild || opts.TrackBulldoze || opts.TrackUpgrade;
 
             tx.PendingTempLineage ??= new Dictionary<Entity, TempNetLineage>();
@@ -65,6 +66,9 @@ namespace UndoLastAction
 
             using (NativeArray<Entity> temps = tempQuery.ToEntityArray(Allocator.Temp))
             {
+                // Pass 1: Record net Temp lineage and identify all relocated root objects/buildings first
+                // so Pass 2 can exclude their owned SubNets/SubAreas/SubObjects (which ObjectToolBaseSystem
+                // marks TempFlags.Delete | Hidden during relocate) from DeletedSnapshot.
                 for (int i = 0; i < temps.Length; i++)
                 {
                     Entity tempEnt = temps[i];
@@ -103,6 +107,11 @@ namespace UndoLastAction
                         }
                     }
 
+                    if (!opts.TrackRelocate)
+                    {
+                        continue;
+                    }
+
                     Entity orig = temp.m_Original;
                     if (orig == Entity.Null || !em.Exists(orig) || em.HasComponent<Deleted>(orig))
                     {
@@ -123,15 +132,12 @@ namespace UndoLastAction
                     bool isDelete = (temp.m_Flags & TempFlags.Delete) != 0;
                     bool isModifyOrUpgrade = (temp.m_Flags & (TempFlags.Replace | TempFlags.Modify | TempFlags.Upgrade | TempFlags.Combine)) != 0;
                     bool isParentOnly = !isNetOrig && (temp.m_Flags & TempFlags.Parent) != 0 && !isDelete && !isModifyOrUpgrade;
-                    if (isParentOnly)
+                    if (isNetOrig || isDelete || (temp.m_Flags & TempFlags.Replace) != 0 || isParentOnly)
                     {
                         continue;
                     }
 
-                    if (opts.TrackRelocate && !isNetOrig && !isDelete &&
-                        (temp.m_Flags & TempFlags.Replace) == 0 &&
-                        em.HasComponent<Game.Objects.Transform>(orig) &&
-                        em.HasComponent<PrefabRef>(orig))
+                    if (em.HasComponent<Game.Objects.Transform>(orig) && em.HasComponent<PrefabRef>(orig))
                     {
                         bool isRelocateTarget =
                             em.HasComponent<Building>(orig) ||
@@ -140,44 +146,94 @@ namespace UndoLastAction
                         if (isRelocateTarget)
                         {
                             TryCaptureRelocateCandidate(em, orig, tx);
+                            relocateRoots.Add(orig);
                         }
                     }
+                }
 
-                    if (!trackLegacyEntities)
+                // Pass 2: Capture deletes / net modifications, skipping children owned by a relocateRoot.
+                if (trackLegacyEntities)
+                {
+                    for (int i = 0; i < temps.Length; i++)
                     {
-                        continue;
-                    }
-
-                    if (isNetOrig)
-                    {
-                        TryCaptureOriginalNetMeta(em, orig, tx);
-                        if (isOrigEdge)
+                        Entity tempEnt = temps[i];
+                        if (!em.Exists(tempEnt) || !em.HasComponent<Temp>(tempEnt))
                         {
-                            Edge edgeData = em.GetComponentData<Edge>(orig);
-                            TryCaptureOriginalNetMeta(em, edgeData.m_Start, tx);
-                            TryCaptureOriginalNetMeta(em, edgeData.m_End, tx);
+                            continue;
                         }
-                    }
 
-                    if (isDelete)
-                    {
-                        if (isNetOrig && !em.HasComponent<Owner>(orig))
+                        if (em.HasComponent<Block>(tempEnt) || em.HasComponent<Game.Tools.Brush>(tempEnt))
                         {
-                            if (!tx.CapturedDeletedOriginals.Contains(orig) && deferredDeleteNetSeen.Add(orig))
+                            continue;
+                        }
+
+                        Temp temp = em.GetComponentData<Temp>(tempEnt);
+                        if ((temp.m_Flags & TempFlags.Cancel) != 0)
+                        {
+                            continue;
+                        }
+
+                        Entity orig = temp.m_Original;
+                        if (orig == Entity.Null || !em.Exists(orig) || em.HasComponent<Deleted>(orig))
+                        {
+                            continue;
+                        }
+
+                        if (em.HasComponent<Vehicle>(orig) || em.HasComponent<Creature>(orig) ||
+                            em.HasComponent<MapTile>(orig) || em.HasComponent<District>(orig) ||
+                            em.HasComponent<OverlayDistrict>(orig) ||
+                            em.HasComponent<Lane>(orig))
+                        {
+                            continue;
+                        }
+
+                        bool isOrigEdge = em.HasComponent<Edge>(orig);
+                        bool isOrigNode = em.HasComponent<NetNode>(orig) && !isOrigEdge;
+                        bool isNetOrig = isOrigEdge || isOrigNode;
+                        bool isDelete = (temp.m_Flags & TempFlags.Delete) != 0;
+                        bool isModifyOrUpgrade = (temp.m_Flags & (TempFlags.Replace | TempFlags.Modify | TempFlags.Upgrade | TempFlags.Combine)) != 0;
+                        bool isParentOnly = !isNetOrig && (temp.m_Flags & TempFlags.Parent) != 0 && !isDelete && !isModifyOrUpgrade;
+                        if (isParentOnly)
+                        {
+                            continue;
+                        }
+
+                        if (relocateRoots.Count > 0 && IsOwnedByAny(em, orig, relocateRoots))
+                        {
+                            continue;
+                        }
+
+                        if (isNetOrig)
+                        {
+                            TryCaptureOriginalNetMeta(em, orig, tx);
+                            if (isOrigEdge)
                             {
-                                deferredDeleteNetRoots.Add(orig);
+                                Edge edgeData = em.GetComponentData<Edge>(orig);
+                                TryCaptureOriginalNetMeta(em, edgeData.m_Start, tx);
+                                TryCaptureOriginalNetMeta(em, edgeData.m_End, tx);
                             }
                         }
-                        else if (!tx.CapturedDeletedOriginals.Contains(orig))
+
+                        if (isDelete)
                         {
-                            deleteRoots.Add(orig);
+                            if (isNetOrig && !em.HasComponent<Owner>(orig))
+                            {
+                                if (!tx.CapturedDeletedOriginals.Contains(orig) && deferredDeleteNetSeen.Add(orig))
+                                {
+                                    deferredDeleteNetRoots.Add(orig);
+                                }
+                            }
+                            else if (!tx.CapturedDeletedOriginals.Contains(orig))
+                            {
+                                deleteRoots.Add(orig);
+                            }
                         }
-                    }
-                    else if ((isNetOrig || isModifyOrUpgrade) &&
-                             (isNetOrig || (temp.m_Flags & TempFlags.Replace) != 0) &&
-                             modifiedSeen.Add(orig))
-                    {
-                        modifiedRoots.Add(orig);
+                        else if ((isNetOrig || isModifyOrUpgrade) &&
+                                 (isNetOrig || (temp.m_Flags & TempFlags.Replace) != 0) &&
+                                 modifiedSeen.Add(orig))
+                        {
+                            modifiedRoots.Add(orig);
+                        }
                     }
                 }
             }
@@ -436,6 +492,24 @@ namespace UndoLastAction
                 TargetHasAttached = hasAttached,
                 TargetAttachedParent = attachedParent,
             };
+        }
+
+        private static bool IsOwnedByAny(EntityManager em, Entity entity, HashSet<Entity> roots)
+        {
+            Entity cur = entity;
+            for (int depth = 0; depth < 16 && cur != Entity.Null && em.Exists(cur); depth++)
+            {
+                if (roots.Contains(cur))
+                {
+                    return true;
+                }
+                if (!em.HasComponent<Owner>(cur))
+                {
+                    break;
+                }
+                cur = em.GetComponentData<Owner>(cur).m_Owner;
+            }
+            return false;
         }
     }
 

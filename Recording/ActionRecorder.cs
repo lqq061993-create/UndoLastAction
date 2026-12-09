@@ -152,12 +152,14 @@ namespace UndoLastAction
             };
             PushTransactionInternal(tx);
             if (tx.CreatedEntities.Count > 0 || tx.InPlaceNetPatches.Count > 0 ||
-                tx.PreservedSplitRefreshTargets.Count > 0 || (tx.DeletedSnapshot != null && tx.DeletedSnapshot.Counts.Networks > 0))
+                tx.PreservedSplitRefreshTargets.Count > 0 || tx.RelocatePatches.Count > 0 ||
+                (tx.DeletedSnapshot != null && tx.DeletedSnapshot.Counts.Networks > 0))
             {
                 StatusLogger.Write(
                     $"[State: undo-capture, Step: {tx.StepId}, Tool: {tx.SourceToolId}, Kind: {tx.Kind}, " +
                     $"Created: {tx.CreatedEntities.Count}, Deleted: {tx.DeletedCount}, " +
-                    $"InPlace: {tx.InPlaceNetPatches.Count}, SplitRefresh: {tx.PreservedSplitRefreshTargets.Count}]");
+                    $"InPlace: {tx.InPlaceNetPatches.Count}, Relocate: {tx.RelocatePatches.Count}, " +
+                    $"SplitRefresh: {tx.PreservedSplitRefreshTargets.Count}]");
             }
         }
 
@@ -260,12 +262,14 @@ namespace UndoLastAction
 
             PushTransactionInternal(tx);
             if (tx.CreatedEntities.Count > 0 || tx.InPlaceNetPatches.Count > 0 ||
-                tx.PreservedSplitRefreshTargets.Count > 0 || (tx.DeletedSnapshot != null && tx.DeletedSnapshot.Counts.Networks > 0))
+                tx.PreservedSplitRefreshTargets.Count > 0 || tx.RelocatePatches.Count > 0 ||
+                (tx.DeletedSnapshot != null && tx.DeletedSnapshot.Counts.Networks > 0))
             {
                 StatusLogger.Write(
                     $"[State: undo-capture, Step: {tx.StepId}, Tool: {tx.SourceToolId}, Kind: {tx.Kind}, " +
                     $"Created: {tx.CreatedEntities.Count}, Deleted: {tx.DeletedCount}, " +
-                    $"InPlace: {tx.InPlaceNetPatches.Count}, SplitRefresh: {tx.PreservedSplitRefreshTargets.Count}]");
+                    $"InPlace: {tx.InPlaceNetPatches.Count}, Relocate: {tx.RelocatePatches.Count}, " +
+                    $"SplitRefresh: {tx.PreservedSplitRefreshTargets.Count}]");
             }
         }
 

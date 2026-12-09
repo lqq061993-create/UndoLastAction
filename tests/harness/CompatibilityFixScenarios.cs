@@ -1660,61 +1660,159 @@ internal static partial class HarnessProgram
 
         Entity bldPrefab = MakeObjectPrefab(em, 58000);
         em.AddComponentData(bldPrefab, new Game.Prefabs.BuildingData { m_Flags = Game.Prefabs.BuildingFlags.RequireRoad });
-        Entity upgradeEnt = em.Make(58002);
+        Entity netPrefab = MakeNetPrefab(em, 58001);
+        Entity areaPrefab = MakeAreaPrefab(em, 58002);
 
         float3 posA = new float3(10f, 0f, 20f);
         quaternion rotA = quaternion.identity;
         float3 posB = new float3(80f, 0f, 95f);
         quaternion rotB = quaternion.RotateY(1.2f);
+        quaternion deltaRot = math.mul(rotB, math.inverse(rotA));
+        float3 ToB(float3 pA) => posB + math.rotate(deltaRot, pA - posA);
 
         Entity bld = MakeStaticObject(em, 58010, bldPrefab, posA, building: true);
         em.AddComponentData(bld, new Game.Common.PseudoRandomSeed { m_Seed = 321 });
         em.AddComponentData(bld, new Game.Objects.Elevation { m_Elevation = 1.5f, m_Flags = Game.Objects.ElevationFlags.Lowered });
+
+        // Physical InstalledUpgrade at local offset (4, 0, -3)
+        float3 upgPosA = posA + new float3(4f, 0f, -3f);
+        quaternion upgRotA = quaternion.RotateY(0.3f);
+        Entity upgradeEnt = MakeStaticObject(em, 58012, bldPrefab, upgPosA, building: false);
+        em.Set(upgradeEnt, new Game.Objects.Transform { m_Position = upgPosA, m_Rotation = upgRotA });
+        em.AddComponentData(upgradeEnt, new Game.Common.Owner { m_Owner = bld });
         em.Buffer(bld, new Game.Buildings.InstalledUpgrade { m_Upgrade = upgradeEnt });
 
+        // Owned SubNet (nodeStart -> nodeEnd) + LocalConnect node linked to external oldStreet
+        float3 subStartA = posA + new float3(0f, 0f, 5f);
+        float3 subEndA = posA + new float3(6f, 0f, 5f);
+        Entity subNodeStart = em.Make(58013);
+        em.AddComponentData(subNodeStart, new Game.Net.Node { m_Position = subStartA, m_Rotation = rotA });
+        em.AddComponentData(subNodeStart, new Game.Net.LocalConnect());
+        em.AddComponentData(subNodeStart, new Game.Common.Owner { m_Owner = bld });
+        Entity subNodeEnd = em.Make(58014);
+        em.AddComponentData(subNodeEnd, new Game.Net.Node { m_Position = subEndA, m_Rotation = rotA });
+        em.AddComponentData(subNodeEnd, new Game.Common.Owner { m_Owner = bld });
+        Entity subEdge = MakeRoadEdge3D(em, 58015, netPrefab, subNodeStart, subNodeEnd, subStartA, subEndA);
+        em.AddComponentData(subEdge, new Game.Common.Owner { m_Owner = bld });
+        em.Buffer(bld,
+            new Game.Net.SubNet { m_SubNet = subNodeStart },
+            new Game.Net.SubNet { m_SubNet = subNodeEnd },
+            new Game.Net.SubNet { m_SubNet = subEdge });
+
+        // Owned SubArea polygon
+        float3 areaP0A = posA + new float3(-4f, 0f, -4f);
+        float3 areaP1A = posA + new float3(4f, 0f, -4f);
+        float3 areaP2A = posA + new float3(4f, 0f, 4f);
+        Entity subArea = em.Make(58016);
+        em.AddComponentData(subArea, new Game.Prefabs.PrefabRef { m_Prefab = areaPrefab });
+        em.AddComponentData(subArea, new Game.Areas.Area());
+        em.AddComponentData(subArea, new Game.Common.Owner { m_Owner = bld });
+        em.Buffer(subArea,
+            new Game.Areas.Node { m_Position = areaP0A },
+            new Game.Areas.Node { m_Position = areaP1A },
+            new Game.Areas.Node { m_Position = areaP2A });
+        em.Buffer(bld, new Game.Areas.SubArea { m_Area = subArea });
+
+        // External road at destination B whose ConnectedNode still points at subNodeStart
+        Entity streetNode0 = MakeNetNodeWithPrefab(em, 58020, netPrefab, new float3(70f, 0f, 95f));
+        Entity streetNode1 = MakeNetNodeWithPrefab(em, 58021, netPrefab, new float3(95f, 0f, 95f));
+        Entity streetAtB = MakeRoadEdge3D(em, 58022, netPrefab, streetNode0, streetNode1, new float3(70f, 0f, 95f), new float3(95f, 0f, 95f));
+        Entity keepExternalNode = MakeNetNodeWithPrefab(em, 58023, netPrefab, new float3(82f, 0f, 95f));
+        em.Buffer(streetAtB,
+            new Game.Net.ConnectedNode { m_Node = subNodeStart, m_CurvePosition = 0.4f },
+            new Game.Net.ConnectedNode { m_Node = keepExternalNode, m_CurvePosition = 0.6f });
+        em.Buffer(subNodeStart, new Game.Net.ConnectedEdge { m_Edge = subEdge }, new Game.Net.ConnectedEdge { m_Edge = streetAtB });
+
+        // Simulate ObjectToolBaseSystem Temps during vanilla Relocate:
+        // - tempRelocate on bld (Modify)
+        // - TempFlags.Delete | Hidden on owned SubNet & SubArea (must NOT pollute DeletedSnapshot!)
         Entity tempRelocate = MakeStaticObject(em, 58011, bldPrefab, posB, building: true);
         em.AddComponentData(tempRelocate, new Game.Tools.Temp
         {
             m_Original = bld,
             m_Flags = Game.Tools.TempFlags.Modify | Game.Tools.TempFlags.Essential,
         });
+        Entity tempDelSubEdge = MakeRoadEdge3D(em, 58030, netPrefab, subNodeStart, subNodeEnd, subStartA, subEndA);
+        em.AddComponentData(tempDelSubEdge, new Game.Tools.Temp
+        {
+            m_Original = subEdge,
+            m_Flags = Game.Tools.TempFlags.Delete | Game.Tools.TempFlags.Hidden,
+        });
+        Entity tempDelSubArea = em.Make(58031);
+        em.AddComponentData(tempDelSubArea, new Game.Prefabs.PrefabRef { m_Prefab = areaPrefab });
+        em.AddComponentData(tempDelSubArea, new Game.Tools.Temp
+        {
+            m_Original = subArea,
+            m_Flags = Game.Tools.TempFlags.Delete | Game.Tools.TempFlags.Hidden,
+        });
 
         UnityEngine.Time.frameCount = 2600;
         globalUndo.OnPreApply(em, toolSys, delUndo, tempQ, zoneQ);
+
+        // Simulate vanilla ApplyObjectsSystem completing relocate to posB/rotB & moving owned hierarchy
         em.Set(bld, new Game.Objects.Transform { m_Position = posB, m_Rotation = rotB });
+        em.Set(bld, new Game.Buildings.Building { m_RoadEdge = streetAtB, m_CurvePosition = 0.4f });
+        em.Set(upgradeEnt, new Game.Objects.Transform { m_Position = ToB(upgPosA), m_Rotation = math.normalize(math.mul(deltaRot, upgRotA)) });
+        em.Set(subNodeStart, new Game.Net.Node { m_Position = ToB(subStartA), m_Rotation = math.normalize(math.mul(deltaRot, rotA)) });
+        em.Set(subNodeEnd, new Game.Net.Node { m_Position = ToB(subEndA), m_Rotation = math.normalize(math.mul(deltaRot, rotA)) });
+        em.Set(subEdge, new Game.Net.Curve
+        {
+            m_Bezier = StraightLine(ToB(subStartA), ToB(subEndA)),
+            m_Length = math.distance(ToB(subStartA), ToB(subEndA)),
+        });
+        em.Buffer(subArea,
+            new Game.Areas.Node { m_Position = ToB(areaP0A) },
+            new Game.Areas.Node { m_Position = ToB(areaP1A) },
+            new Game.Areas.Node { m_Position = ToB(areaP2A) });
         em.DestroyEntity(tempRelocate);
+        em.DestroyEntity(tempDelSubEdge);
+        em.DestroyEntity(tempDelSubArea);
+
         globalUndo.OnPostApply(em, createdQ);
         globalUndo.FlushOpenStroke();
 
         GlobalUndoTransaction captured = globalUndo.PeekTopTransaction();
         Check(captured != null && captured.Kind == GlobalUndoActionKind.Relocate &&
               captured.RelocatePatches.Count == 1 && captured.CreatedEntities.Count == 0 && captured.DeletedSnapshot == null,
-            "scenario 82: captured building relocate as pure Relocate step without delete/create");
+            "scenario 82: captured building relocate as pure Relocate step without owned SubNet/SubArea DeletedSnapshot pollution");
 
-        // Undo 1: emits CreationFlags.Relocate back to posA, queues building refresh, preserves InstalledUpgrade
+        // Also simulate stray Hidden component on building/upgrade to ensure in-place replay strips it cleanly
+        em.AddComponentData(bld, new Game.Tools.Hidden());
+        em.AddComponentData(upgradeEnt, new Game.Tools.Hidden());
+
+        // Undo 1: true in-place rigid-body transform (ZERO CreationDefinition clones!), clears Hidden, prunes streetAtB
         Check(globalUndo.StartOrResumeUndo(UndoAssetMask.All, delUndo), "scenario 82: Undo 1 starts");
-        var barrier = new Game.Tools.ToolOutputBarrier();
         var emittedDefs = new List<Game.Tools.CreationDefinition>();
-        var emittedObjDefs = new List<Game.Tools.ObjectDefinition>();
-        for (int iter = 0; iter < 10; iter++)
-        {
-            barrier.ClearBuffer();
-            bool ticked = globalUndo.TickReplay(em, barrier, terrainSys, null, null, null, delUndo, out bool completed, isLeftHandTraffic: false);
-            if (barrier.CurrentBuffer != null)
-            {
-                emittedDefs.AddRange(ReadEmittedComponents<Game.Tools.CreationDefinition>(barrier.CurrentBuffer));
-                emittedObjDefs.AddRange(ReadEmittedComponents<Game.Tools.ObjectDefinition>(barrier.CurrentBuffer));
-            }
-            if (completed || !ticked) break;
-        }
-        Check(emittedDefs.Count == 1 &&
-              (emittedDefs[0].m_Flags & (Game.Tools.CreationFlags.Permanent | Game.Tools.CreationFlags.Relocate | Game.Tools.CreationFlags.Lowered)) ==
-              (Game.Tools.CreationFlags.Permanent | Game.Tools.CreationFlags.Relocate | Game.Tools.CreationFlags.Lowered) &&
-              emittedDefs[0].m_Original == bld,
-            "scenario 82: Undo 1 emits Permanent|Relocate|Lowered CreationDefinition targeting original building");
-        Check(emittedObjDefs.Count == 1 && math.distancesq(emittedObjDefs[0].m_Position, posA) < 1e-4f &&
-              math.abs(math.dot(emittedObjDefs[0].m_Rotation.value, rotA.value)) > 0.9999f,
-            "scenario 82: Undo 1 emits ObjectDefinition with original posA/rotA");
+        ReplayGlobalUndoToCompletion(em, globalUndo, delUndo, terrainSys, emittedDefs);
+
+        Check(emittedDefs.Count == 0,
+            "scenario 82: Undo 1 emits ZERO CreationDefinition carriers (no faded duplicate building)");
+        Check(math.distancesq(em.GetComponentData<Game.Objects.Transform>(bld).m_Position, posA) < 1e-4f &&
+              math.abs(math.dot(em.GetComponentData<Game.Objects.Transform>(bld).m_Rotation.value, rotA.value)) > 0.9999f &&
+              !em.HasComponent<Game.Tools.Hidden>(bld) &&
+              em.HasComponent<Game.Common.Updated>(bld),
+            "scenario 82: Undo 1 moves building to posA/rotA in-place, clears Hidden, and marks Updated");
+        Check(math.distancesq(em.GetComponentData<Game.Objects.Transform>(upgradeEnt).m_Position, upgPosA) < 1e-3f &&
+              !em.HasComponent<Game.Tools.Hidden>(upgradeEnt) &&
+              em.HasComponent<Game.Common.Updated>(upgradeEnt),
+            "scenario 82: Undo 1 rigidly moves InstalledUpgrade back to posA, clears Hidden, and marks Updated");
+        Check(math.distancesq(em.GetComponentData<Game.Net.Node>(subNodeStart).m_Position, subStartA) < 1e-3f &&
+              math.distancesq(em.GetComponentData<Game.Net.Node>(subNodeEnd).m_Position, subEndA) < 1e-3f &&
+              math.distancesq(em.GetComponentData<Game.Net.Curve>(subEdge).m_Bezier.a, subStartA) < 1e-3f &&
+              math.distancesq(em.GetComponentData<Game.Net.Curve>(subEdge).m_Bezier.d, subEndA) < 1e-3f &&
+              em.HasComponent<Game.Common.Updated>(subEdge) &&
+              em.HasComponent<Game.Common.Updated>(subNodeStart),
+            "scenario 82: Undo 1 rigidly transforms owned SubNet nodes and edge Curve back to posA");
+        var restoredAreaNodes = em.GetBuffer<Game.Areas.Node>(subArea);
+        Check(restoredAreaNodes.Length == 3 &&
+              math.distancesq(restoredAreaNodes[0].m_Position, areaP0A) < 1e-3f &&
+              math.distancesq(restoredAreaNodes[2].m_Position, areaP2A) < 1e-3f &&
+              em.HasComponent<Game.Common.Updated>(subArea),
+            "scenario 82: Undo 1 rigidly transforms owned SubArea polygon back to posA");
+        var prunedStreetCn = em.GetBuffer<Game.Net.ConnectedNode>(streetAtB);
+        Check(prunedStreetCn.Length == 1 && prunedStreetCn[0].m_Node == keepExternalNode &&
+              em.HasComponent<Game.Common.Updated>(streetAtB),
+            "scenario 82: Undo 1 prunes moved LocalConnect node from old street ConnectedNode buffer without dropping unrelated nodes");
 
         var refreshTargets = new List<UndoBuildingRefreshTarget>();
         Check(globalUndo.TryConsumeInPlaceBuildingRefresh(refreshTargets) && refreshTargets.Count == 1 &&
@@ -1726,47 +1824,27 @@ internal static partial class HarnessProgram
         Check(globalUndo.CanRedo(UndoAssetMask.All) && globalUndo.RedoHistoryDepth == 1,
             "scenario 82: Undo 1 populates symmetric Redo stack");
 
-        // Simulate ApplyObjectsSystem applying Undo 1 relocate
-        em.Set(bld, new Game.Objects.Transform { m_Position = posA, m_Rotation = rotA });
-
-        // Redo 1: emits Relocate back to posB
+        // Redo 1: moves same entities back to posB/rotB in-place with ZERO CreationDefinition carriers
         Check(globalUndo.StartOrResumeRedo(UndoAssetMask.All, delUndo), "scenario 82: Redo 1 starts");
         emittedDefs.Clear();
-        emittedObjDefs.Clear();
-        for (int iter = 0; iter < 10; iter++)
-        {
-            barrier.ClearBuffer();
-            bool ticked = globalUndo.TickReplay(em, barrier, terrainSys, null, null, null, delUndo, out bool completed, isLeftHandTraffic: false);
-            if (barrier.CurrentBuffer != null)
-            {
-                emittedDefs.AddRange(ReadEmittedComponents<Game.Tools.CreationDefinition>(barrier.CurrentBuffer));
-                emittedObjDefs.AddRange(ReadEmittedComponents<Game.Tools.ObjectDefinition>(barrier.CurrentBuffer));
-            }
-            if (completed || !ticked) break;
-        }
-        Check(emittedDefs.Count == 1 && (emittedDefs[0].m_Flags & Game.Tools.CreationFlags.Relocate) != 0 &&
-              emittedDefs[0].m_Original == bld && emittedObjDefs.Count == 1 &&
-              math.distancesq(emittedObjDefs[0].m_Position, posB) < 1e-4f,
-            "scenario 82: Redo 1 emits CreationFlags.Relocate back to posB");
+        ReplayGlobalUndoToCompletion(em, globalUndo, delUndo, terrainSys, emittedDefs);
+        Check(emittedDefs.Count == 0 &&
+              math.distancesq(em.GetComponentData<Game.Objects.Transform>(bld).m_Position, posB) < 1e-4f &&
+              math.distancesq(em.GetComponentData<Game.Objects.Transform>(upgradeEnt).m_Position, ToB(upgPosA)) < 1e-3f &&
+              math.distancesq(em.GetComponentData<Game.Net.Node>(subNodeStart).m_Position, ToB(subStartA)) < 1e-3f &&
+              math.distancesq(em.GetBuffer<Game.Areas.Node>(subArea)[0].m_Position, ToB(areaP0A)) < 1e-3f,
+            "scenario 82: Redo 1 rigidly moves building, upgrade, SubNet, and SubArea back to posB in-place");
         Check(globalUndo.HistoryDepth == 1 && !globalUndo.CanRedo(UndoAssetMask.All),
             "scenario 82: Redo 1 restores Undo stack and clears Redo");
 
-        // Simulate ApplyObjectsSystem applying Redo 1 relocate -> Undo 2 moves back to posA
-        em.Set(bld, new Game.Objects.Transform { m_Position = posB, m_Rotation = rotB });
+        // Undo 2: moves back to posA again
         Check(globalUndo.StartOrResumeUndo(UndoAssetMask.All, delUndo), "scenario 82: Undo 2 starts");
-        emittedObjDefs.Clear();
-        for (int iter = 0; iter < 10; iter++)
-        {
-            barrier.ClearBuffer();
-            bool ticked = globalUndo.TickReplay(em, barrier, terrainSys, null, null, null, delUndo, out bool completed, isLeftHandTraffic: false);
-            if (barrier.CurrentBuffer != null)
-            {
-                emittedObjDefs.AddRange(ReadEmittedComponents<Game.Tools.ObjectDefinition>(barrier.CurrentBuffer));
-            }
-            if (completed || !ticked) break;
-        }
-        Check(emittedObjDefs.Count == 1 && math.distancesq(emittedObjDefs[0].m_Position, posA) < 1e-4f,
-            "scenario 82: Undo 2 restores posA again");
+        emittedDefs.Clear();
+        ReplayGlobalUndoToCompletion(em, globalUndo, delUndo, terrainSys, emittedDefs);
+        Check(emittedDefs.Count == 0 &&
+              math.distancesq(em.GetComponentData<Game.Objects.Transform>(bld).m_Position, posA) < 1e-4f &&
+              math.distancesq(em.GetComponentData<Game.Net.Curve>(subEdge).m_Bezier.a, subStartA) < 1e-3f,
+            "scenario 82: Undo 2 restores posA cleanly with zero duplicates");
     }
 
     private static void ScenarioBuildingRelocateConflictGuard()
@@ -2154,5 +2232,150 @@ internal static partial class HarnessProgram
             Mod.Settings.UndoTrackRelocate = origRelocate;
             Mod.Settings.UndoTrackAreaDistrict = origDistrict;
         }
+    }
+
+    private static void ScenarioConsecutiveUndoRefreshAndSubAreaHeal()
+    {
+        var world = new World();
+        var em = world.EntityManager;
+        var refresh = new ConnectionRefreshCoordinator(world);
+        var barrier = new Game.Tools.ToolOutputBarrier();
+
+        Entity carWarnPrefab = em.Make(59001);
+        Entity pedWarnPrefab = em.Make(59002);
+        Entity roadWarnPrefab = em.Make(59003);
+        Entity trafficCfg = em.Make(59004);
+        em.AddComponentData(trafficCfg, new Game.Prefabs.TrafficConfigurationData
+        {
+            m_CarConnectionNotification = carWarnPrefab,
+            m_PedestrianConnectionNotification = pedWarnPrefab,
+            m_RoadConnectionNotification = roadWarnPrefab,
+        });
+
+        Entity bldPrefab = MakeObjectPrefab(em, 59010);
+        Entity netPrefab = MakeNetPrefab(em, 59011);
+        Entity areaPrefab = MakeAreaPrefab(em, 59012);
+
+        // External road with stale ConnectedEdge entry to building's internal LocalConnect node
+        Entity streetStart = MakeNetNodeWithPrefab(em, 59015, netPrefab, new float3(-20f, 0f, 0f));
+        Entity streetEnd = MakeNetNodeWithPrefab(em, 59016, netPrefab, new float3(20f, 0f, 0f));
+        Entity extStreet = MakeRoadEdge3D(em, 59017, netPrefab, streetStart, streetEnd, new float3(-20f, 0f, 0f), new float3(20f, 0f, 0f));
+
+        // Building with owned internal driveway SubNet, internally-wired LocalConnect node, SubArea, and SubLane SubObject
+        Entity bld = MakeStaticObject(em, 59020, bldPrefab, new float3(0f, 0f, 15f), building: true);
+        em.Set(bld, new Game.Buildings.Building { m_RoadEdge = extStreet, m_CurvePosition = 0.5f });
+
+        Entity pedIcon = em.Make(59021);
+        em.AddComponentData(pedIcon, new Game.Prefabs.PrefabRef { m_Prefab = pedWarnPrefab });
+        em.AddBuffer<Game.Notifications.IconElement>(bld).Add(new Game.Notifications.IconElement { m_Icon = pedIcon });
+
+        Entity drvStart = MakeNetNodeWithPrefab(em, 59022, netPrefab, new float3(-4f, 0f, 12f));
+        em.AddComponentData(drvStart, new Game.Common.Owner { m_Owner = bld });
+        Entity drvEnd = MakeNetNodeWithPrefab(em, 59023, netPrefab, new float3(4f, 0f, 12f));
+        em.AddComponentData(drvEnd, new Game.Common.Owner { m_Owner = bld });
+        Entity drvEdge = MakeRoadEdge3D(em, 59024, netPrefab, drvStart, drvEnd, new float3(-4f, 0f, 12f), new float3(4f, 0f, 12f));
+        em.AddComponentData(drvEdge, new Game.Common.Owner { m_Owner = bld });
+
+        // Internally-wired parking/walkway LocalConnect node connected as a middle node on drvEdge AND stale on extStreet
+        Entity lcInternal = MakeNetNodeWithPrefab(em, 59025, netPrefab, new float3(0f, 0f, 12f));
+        em.AddComponentData(lcInternal, new Game.Common.Owner { m_Owner = bld });
+        em.AddComponentData(lcInternal, new Game.Net.LocalConnect());
+        em.Buffer(lcInternal,
+            new Game.Net.ConnectedEdge { m_Edge = drvEdge },
+            new Game.Net.ConnectedEdge { m_Edge = extStreet });
+
+        // Internal non-LocalConnect SubLane junction node (safe to refresh in Stage 2)
+        Entity internalLaneNode = MakeNetNodeWithPrefab(em, 59026, netPrefab, new float3(2f, 0f, 16f));
+        em.AddComponentData(internalLaneNode, new Game.Common.Owner { m_Owner = bld });
+        em.AddBuffer<Game.Net.SubLane>(internalLaneNode);
+
+        em.Buffer(bld,
+            new Game.Net.SubNet { m_SubNet = drvEdge },
+            new Game.Net.SubNet { m_SubNet = lcInternal },
+            new Game.Net.SubNet { m_SubNet = internalLaneNode });
+
+        Entity subArea = em.Make(59027);
+        em.AddComponentData(subArea, new Game.Prefabs.PrefabRef { m_Prefab = areaPrefab });
+        em.AddComponentData(subArea, new Game.Areas.Area());
+        em.AddComponentData(subArea, new Game.Common.Owner { m_Owner = bld });
+        em.Buffer(bld, new Game.Areas.SubArea { m_Area = subArea });
+
+        Entity laneSubObj = MakeStaticObject(em, 59028, bldPrefab, new float3(3f, 0f, 14f), building: false);
+        em.AddComponentData(laneSubObj, new Game.Common.Owner { m_Owner = bld });
+        em.AddBuffer<Game.Net.SubLane>(laneSubObj);
+        em.Buffer(bld, new Game.Objects.SubObject { m_SubObject = laneSubObj });
+
+        // 1. Stage 1 MarkBuildingExternalHookup skips internally-wired LocalConnect nodes so external streets cannot steal them
+        barrier.ClearBuffer();
+        var stage1Marked = new HashSet<Entity>();
+        var stage1LocalNodes = new List<Entity>();
+        var stage1Streets = new List<Entity>();
+        refresh.MarkBuildingExternalHookup(
+            barrier.CreateCommandBuffer(), stage1Marked, bld,
+            includeUpgrades: true, includeInternalEdges: false, skipInternallyWiredLocalNodes: true,
+            stage1LocalNodes, new HashSet<Entity>(), stage1Streets, new HashSet<Entity>());
+        Check(!stage1LocalNodes.Contains(lcInternal) &&
+              !barrier.CurrentBuffer.Commands.Any(c => c.Entity == lcInternal && c.Type == typeof(Game.Common.Updated)),
+            "scenario 87: Stage 1 skips internally-wired LocalConnect node so external streets cannot steal it");
+
+        // 2. Stage 2 & Stage 3A/3B: Stage 2 marks SubArea, SubLane SubObject, and non-LocalConnect internal lane node;
+        //    Stage 3A purges ALL existing ConnectedEdges (including extStreet & drvEdge) on LocalConnect nodes.
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var buildingsField = typeof(ConnectionRefreshCoordinator).GetField("m_UndoAccessRefreshBuildings", flags);
+        var passesField = typeof(ConnectionRefreshCoordinator).GetField("m_UndoAccessPassesRemaining", flags);
+        var diagDelayField = typeof(ConnectionRefreshCoordinator).GetField("m_UndoDiagDelayFrames", flags);
+        var attemptsField = typeof(ConnectionRefreshCoordinator).GetField("m_IsolatedHealAttempts", flags);
+
+        var refreshBuildings = (Dictionary<Entity, bool>)buildingsField.GetValue(refresh);
+        refreshBuildings[bld] = true;
+        passesField.SetValue(refresh, 4);
+        diagDelayField.SetValue(refresh, 1);
+
+        // Pass 1 (Stage 2)
+        barrier.ClearBuffer();
+        refresh.Advance(barrier);
+        Check(barrier.CurrentBuffer.Commands.Any(c => c.Entity == subArea && c.Type == typeof(Game.Common.Updated)) &&
+              barrier.CurrentBuffer.Commands.Any(c => c.Entity == laneSubObj && c.Type == typeof(Game.Common.Updated)) &&
+              barrier.CurrentBuffer.Commands.Any(c => c.Entity == internalLaneNode && c.Type == typeof(Game.Common.Updated)) &&
+              !barrier.CurrentBuffer.Commands.Any(c => c.Entity == lcInternal),
+            "scenario 87: Stage 2 refreshes SubArea, SubLane SubObject, and non-LocalConnect internal node while staying LocalConnect-free");
+
+        // Advance to Pass 2 -> queues bld -> advance to Stage 3A
+        for (int i = 0; i < 4; i++) { barrier.ClearBuffer(); refresh.Advance(barrier); }
+        Check(refresh.IsolatedHealQueueCount == 1, "scenario 87: Pass 2 enqueues warned building into isolated heal");
+        for (int i = 0; i < 4; i++) { barrier.ClearBuffer(); refresh.Advance(barrier); }
+        Check(barrier.CurrentBuffer != null &&
+              barrier.CurrentBuffer.Commands.Any(c => c.Entity == lcInternal && c.Type == typeof(Game.Common.Updated)) &&
+              barrier.CurrentBuffer.Commands.Any(c => c.Entity == drvEdge && c.Type == typeof(Game.Common.Updated)) &&
+              barrier.CurrentBuffer.Commands.Any(c => c.Entity == extStreet && c.Type == typeof(Game.Common.Updated)),
+            "scenario 87: Stage 3A marks LocalConnect node and ALL existing ConnectedEdges Updated to clear stale lockouts");
+
+        // Advance to Stage 3B finalize pass
+        for (int i = 0; i < 4; i++) { barrier.ClearBuffer(); refresh.Advance(barrier); }
+
+        // 3. Simulate consecutive Undo exhaustion past attempt cap -> Schedule() resets attempts so consecutive Undo never starves
+        var attempts = (Dictionary<Entity, int>)attemptsField.GetValue(refresh);
+        attempts[bld] = 99;
+        var delUndo = new SnapshotReplay();
+        var history = new GlobalUndoManager();
+        var pendingBldField = typeof(SnapshotReplay).GetField("m_PendingRefreshBuildings", flags);
+        ((List<UndoBuildingRefreshTarget>)pendingBldField.GetValue(delUndo)).Add(
+            new UndoBuildingRefreshTarget(bldPrefab, new float3(0f, 0f, 15f), quaternion.identity, "consecutive", extStreet));
+        refresh.Schedule(delUndo, history);
+        Check(attempts.Count == 0,
+            "scenario 87: consecutive undo Schedule() resets m_IsolatedHealAttempts so previously healed buildings re-heal");
+
+        // Also re-run Stage 2 + Pass 2 on bld after Stage 1 settles to confirm it enters IsolatedHealQueue again
+        var refreshDelayField = typeof(ConnectionRefreshCoordinator).GetField("m_UndoRefreshDelayFrames", flags);
+        var pendingTargetsField = typeof(ConnectionRefreshCoordinator).GetField("m_UndoRefreshBuildingTargets", flags);
+        refreshDelayField.SetValue(refresh, 0);
+        ((List<UndoBuildingRefreshTarget>)pendingTargetsField.GetValue(refresh)).Clear();
+        passesField.SetValue(refresh, 4);
+        diagDelayField.SetValue(refresh, 1);
+        barrier.ClearBuffer();
+        refresh.Advance(barrier); // Stage 2 Pass 1
+        for (int i = 0; i < 4; i++) { barrier.ClearBuffer(); refresh.Advance(barrier); } // Pass 2
+        Check(refresh.IsolatedHealQueueCount == 1,
+            "scenario 87: previously healed building cleanly re-enters Stage 3A heal queue after consecutive undo");
     }
 }

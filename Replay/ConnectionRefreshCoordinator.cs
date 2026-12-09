@@ -28,7 +28,8 @@ namespace UndoLastAction
         private const float StreetSearchMargin = 48f;
         private const int UndoAccessRefreshDelayFrames = 4;
         private const int MaxUndoAccessRefreshPasses = 4;
-        private const int MaxIsolatedHealsPerBatch = 16;
+        private const int MaxIsolatedHealsPerBatch = 24;
+        private const int MaxIsolatedHealAttemptsPerBuilding = 2;
         private const int MaxBuildingsPerFlushChunk = 24;
         private const int MaxNetsPerFlushChunk = 64;
         private const int MaxAccessRefreshPerChunk = 48;
@@ -53,7 +54,8 @@ namespace UndoLastAction
         private readonly Dictionary<Entity, bool> m_UndoAccessRefreshBuildings = new Dictionary<Entity, bool>();
         private readonly List<Entity> m_Stage2PendingBuildings = new List<Entity>();
         private readonly Queue<Entity> m_IsolatedHealQueue = new Queue<Entity>();
-        private readonly HashSet<Entity> m_IsolatedHealQueued = new HashSet<Entity>();
+        private readonly HashSet<Entity> m_IsolatedHealInQueue = new HashSet<Entity>();
+        private readonly Dictionary<Entity, int> m_IsolatedHealAttempts = new Dictionary<Entity, int>();
         private Entity m_PendingFinalizeBuilding = Entity.Null;
 
         // Diagnostics
@@ -81,6 +83,8 @@ namespace UndoLastAction
             m_RetryBuildingTargets.Count > 0 ||
             m_RetryNets.Count > 0;
 
+        internal int IsolatedHealQueueCount => m_IsolatedHealQueue.Count;
+
         internal void Schedule(SnapshotReplay snapshots, GlobalUndoManager history)
         {
             bool hasDelRefresh = snapshots.TryConsumeConnectionRefresh(m_UndoRefreshBuildingTargets, m_UndoRefreshNets);
@@ -88,6 +92,10 @@ namespace UndoLastAction
             bool hasRelocateRefresh = history.TryConsumeInPlaceBuildingRefresh(m_UndoRefreshBuildingTargets);
             if (hasDelRefresh || hasInPlaceRefresh || hasRelocateRefresh)
             {
+                if (m_IsolatedHealQueue.Count == 0)
+                {
+                    m_IsolatedHealAttempts.Clear();
+                }
                 m_UndoObservationPassesRemaining = MaxUndoAccessRefreshPasses;
                 if (m_UndoRefreshDelayFrames == 0)
                 {
@@ -240,7 +248,7 @@ namespace UndoLastAction
         // Stage 1: Discover restored buildings & adjacent standalone streets/pathways
         // =========================================================================
 
-        private void FlushUndoConnectionRefresh(ToolOutputBarrier barrier)
+        internal void FlushUndoConnectionRefresh(ToolOutputBarrier barrier)
         {
             if (m_UndoRefreshBuildingTargets.Count == 0 &&
                 m_UndoRefreshNets.Count == 0 &&
@@ -558,6 +566,7 @@ namespace UndoLastAction
 
                         MarkBuildingExternalHookup(
                             ecb, marked, entity, includeUpgrades: true, includeInternalEdges: false,
+                            skipInternallyWiredLocalNodes: true,
                             buildingLocalConnectNodes, buildingLocalConnectSet, directStreetEdges, directStreetEdgeSet);
 
                         if (isBuilding)
@@ -565,6 +574,7 @@ namespace UndoLastAction
                             m_UndoDiagBuildings.Add(entity);
                             bool expectsRoad = matchedRestored ? target.ExpectsRoad(EntityManager) : true;
                             m_UndoAccessRefreshBuildings[entity] = expectsRoad;
+                            m_IsolatedHealAttempts.Remove(entity);
                             m_UndoAccessPassesRemaining = MaxUndoAccessRefreshPasses;
 
                             if (matchedRestored) m_UndoDiagRestoredCount++;
@@ -665,7 +675,7 @@ namespace UndoLastAction
         // Stage 2 & Stage 3: Node-free internal SubNet rebuild + isolated self-heal
         // =========================================================================
 
-        private bool RefreshRestoredBuildingAccess(ToolOutputBarrier barrier)
+        internal bool RefreshRestoredBuildingAccess(ToolOutputBarrier barrier)
         {
             if (!Compatibility.CanReplay)
             {
@@ -673,7 +683,7 @@ namespace UndoLastAction
                 return false;
             }
 
-            // Stage 3B: Finish isolated finalize pass (node-free internal edges + spawns) for one healed building.
+            // Stage 3B: Finish isolated finalize pass (node-free internal edges, SubAreas, SubObjects, spawns) for one healed building.
             if (m_PendingFinalizeBuilding != Entity.Null)
             {
                 Entity finalizeBld = m_PendingFinalizeBuilding;
@@ -683,6 +693,7 @@ namespace UndoLastAction
                     var ecb = barrier.CreateCommandBuffer();
                     var marked = new HashSet<Entity>(32);
                     MarkBuildingInternalSubNetEdgesUpdated(ecb, marked, finalizeBld, includeUpgrades: true);
+                    MarkBuildingSubAreasAndSubObjectsUpdated(ecb, marked, finalizeBld, includeUpgrades: true, includeSubObjects: true);
                     MarkUpdated(ecb, marked, finalizeBld);
                     MarkRecursiveSpawnLocationsUpdated(ecb, marked, finalizeBld, includeUpgrades: true);
                 }
@@ -695,10 +706,13 @@ namespace UndoLastAction
                 while (m_IsolatedHealQueue.Count > 0)
                 {
                     Entity bld = m_IsolatedHealQueue.Dequeue();
+                    m_IsolatedHealInQueue.Remove(bld);
                     if (!IsLive(bld) || !EntityManager.HasComponent<Game.Buildings.Building>(bld))
                     {
                         continue;
                     }
+                    m_IsolatedHealAttempts.TryGetValue(bld, out int prevAttempts);
+                    m_IsolatedHealAttempts[bld] = prevAttempts + 1;
                     HealSingleBuildingIsolated(barrier, bld);
                     m_PendingFinalizeBuilding = bld;
                     return true;
@@ -719,6 +733,7 @@ namespace UndoLastAction
                         continue;
                     }
                     MarkBuildingInternalSubNetEdgesUpdated(chunkEcb, chunkMarked, building, includeUpgrades: true);
+                    MarkBuildingSubAreasAndSubObjectsUpdated(chunkEcb, chunkMarked, building, includeUpgrades: true, includeSubObjects: true);
                     MarkUpdated(chunkEcb, chunkMarked, building);
                     MarkRecursiveSpawnLocationsUpdated(chunkEcb, chunkMarked, building, includeUpgrades: true);
                 }
@@ -754,6 +769,7 @@ namespace UndoLastAction
                     if (emitted < MaxAccessRefreshPerChunk)
                     {
                         MarkBuildingInternalSubNetEdgesUpdated(batchEcb, batchMarked, building, includeUpgrades: true);
+                        MarkBuildingSubAreasAndSubObjectsUpdated(batchEcb, batchMarked, building, includeUpgrades: true, includeSubObjects: true);
                         MarkUpdated(batchEcb, batchMarked, building);
                         MarkRecursiveSpawnLocationsUpdated(batchEcb, batchMarked, building, includeUpgrades: true);
                         emitted++;
@@ -780,22 +796,25 @@ namespace UndoLastAction
 
                 if (firstPass)
                 {
-                    // Stage 2: Clean node-free refresh of all internal SubNet edges + spawns.
+                    // Stage 2: Clean node-free refresh of all internal SubNet edges + SubAreas + SubObjects + spawns.
                     MarkBuildingInternalSubNetEdgesUpdated(batchEcb, batchMarked, building, includeUpgrades: true);
+                    MarkBuildingSubAreasAndSubObjectsUpdated(batchEcb, batchMarked, building, includeUpgrades: true, includeSubObjects: true);
                     MarkUpdated(batchEcb, batchMarked, building);
                     MarkRecursiveSpawnLocationsUpdated(batchEcb, batchMarked, building, includeUpgrades: true);
                 }
                 else
                 {
                     if (checkForIsolatedHeal && (warned || missingRoad || unlinkedSpawns) &&
-                        m_IsolatedHealQueued.Count < MaxIsolatedHealsPerBatch &&
-                        m_IsolatedHealQueued.Add(building))
+                        m_IsolatedHealQueue.Count < MaxIsolatedHealsPerBatch &&
+                        (!m_IsolatedHealAttempts.TryGetValue(building, out int attempts) || attempts < MaxIsolatedHealAttemptsPerBuilding) &&
+                        m_IsolatedHealInQueue.Add(building))
                     {
                         m_IsolatedHealQueue.Enqueue(building);
                     }
 
                     if (warned || missingRoad || unlinkedSpawns)
                     {
+                        MarkBuildingSubAreasAndSubObjectsUpdated(batchEcb, batchMarked, building, includeUpgrades: true, includeSubObjects: true);
                         MarkUpdated(batchEcb, batchMarked, building);
                         MarkRecursiveSpawnLocationsUpdated(batchEcb, batchMarked, building, includeUpgrades: true);
                     }
@@ -805,14 +824,15 @@ namespace UndoLastAction
             if (m_UndoAccessPassesRemaining == 0 && m_IsolatedHealQueue.Count == 0 && m_PendingFinalizeBuilding == Entity.Null)
             {
                 m_UndoAccessRefreshBuildings.Clear();
-                m_IsolatedHealQueued.Clear();
+                m_IsolatedHealInQueue.Clear();
+                m_IsolatedHealAttempts.Clear();
                 return false;
             }
 
             return true;
         }
 
-        private void HealSingleBuildingIsolated(ToolOutputBarrier barrier, Entity building)
+        internal void HealSingleBuildingIsolated(ToolOutputBarrier barrier, Entity building)
         {
             var ecb = barrier.CreateCommandBuffer();
             var marked = new HashSet<Entity>(64);
@@ -827,7 +847,9 @@ namespace UndoLastAction
             // with zero cross-building interference!
             MarkBuildingExternalHookup(
                 ecb, marked, building, includeUpgrades: true, includeInternalEdges: true,
+                skipInternallyWiredLocalNodes: false,
                 localNodes, localNodeSet, directStreets, directStreetSet);
+            MarkBuildingSubAreasAndSubObjectsUpdated(ecb, marked, building, includeUpgrades: true, includeSubObjects: true);
 
             var buildingEntries = new List<RestoredBuildingEntry>(1);
             float minX = float.MaxValue, maxX = float.MinValue;
@@ -867,10 +889,46 @@ namespace UndoLastAction
             }
 
             var wireEdges = new List<Entity>(directStreets.Count + candidateEdges.Count + 16);
-            wireEdges.AddRange(directStreets);
-            wireEdges.AddRange(candidateEdges);
-            var internalSeen = new HashSet<Entity>();
-            CollectBuildingInternalSubNetEdges(building, includeUpgrades: true, wireEdges, internalSeen);
+            var wireEdgeSet = new HashSet<Entity>(directStreets.Count + candidateEdges.Count + 16);
+            for (int i = 0; i < directStreets.Count; i++)
+            {
+                if (wireEdgeSet.Add(directStreets[i])) wireEdges.Add(directStreets[i]);
+            }
+            for (int i = 0; i < candidateEdges.Count; i++)
+            {
+                if (wireEdgeSet.Add(candidateEdges[i])) wireEdges.Add(candidateEdges[i]);
+            }
+            CollectBuildingInternalSubNetEdges(building, includeUpgrades: true, wireEdges, wireEdgeSet);
+
+            // Purge stale middle-edge lockouts: mark EVERY existing ConnectedEdge of each LocalConnect
+            // node Updated so Game.Net.ReferencesSystem.UpdateNodeReferencesJob clears old references in
+            // m_Edges[node] and lets RationalizeConnectedNodesJob re-evaluate ChooseBest cleanly.
+            for (int i = 0; i < localNodes.Count; i++)
+            {
+                Entity node = localNodes[i];
+                if (!IsLive(node) || !EntityManager.HasBuffer<ConnectedEdge>(node))
+                {
+                    continue;
+                }
+                var ceBuf = EntityManager.GetBuffer<ConnectedEdge>(node, true);
+                for (int k = 0; k < ceBuf.Length; k++)
+                {
+                    Entity ce = ceBuf[k].m_Edge;
+                    if (!IsLive(ce) || !EntityManager.HasComponent<Edge>(ce))
+                    {
+                        continue;
+                    }
+                    Edge ceComp = EntityManager.GetComponentData<Edge>(ce);
+                    MarkUpdated(ecb, marked, ce);
+                    MarkUpdated(ecb, marked, ceComp.m_Start);
+                    MarkUpdated(ecb, marked, ceComp.m_End);
+                    if (wireEdgeSet.Add(ce))
+                    {
+                        wireEdges.Add(ce);
+                    }
+                }
+            }
+
             m_UndoDiagStreetsRefreshed += MarkAdjacentStandaloneStreetsUpdated(
                 ecb, marked, directStreets, localNodes, buildingEntries, candidateEdges);
             m_UndoDiagWiredLinks += WireLocalConnectNodesIntoEdges(
@@ -882,7 +940,8 @@ namespace UndoLastAction
             m_UndoAccessRefreshBuildings.Clear();
             m_Stage2PendingBuildings.Clear();
             m_IsolatedHealQueue.Clear();
-            m_IsolatedHealQueued.Clear();
+            m_IsolatedHealInQueue.Clear();
+            m_IsolatedHealAttempts.Clear();
             m_PendingFinalizeBuilding = Entity.Null;
             m_UndoAccessPassesRemaining = 0;
         }
@@ -891,12 +950,13 @@ namespace UndoLastAction
         // Graph traversal helpers (cycle-guarded across SubObjects & Upgrades)
         // =========================================================================
 
-        private void MarkBuildingExternalHookup(
+        internal void MarkBuildingExternalHookup(
             EntityCommandBuffer ecb,
             HashSet<Entity> marked,
             Entity root,
             bool includeUpgrades,
             bool includeInternalEdges,
+            bool skipInternallyWiredLocalNodes,
             List<Entity> localConnectNodes,
             HashSet<Entity> localConnectSet,
             List<Entity> directStreets,
@@ -938,12 +998,12 @@ namespace UndoLastAction
                             MarkUpdated(ecb, marked, subNet);
                         }
                         Edge edge = EntityManager.GetComponentData<Edge>(subNet);
-                        CollectAndMarkSubNode(ecb, marked, edge.m_Start, localConnectNodes, localConnectSet);
-                        CollectAndMarkSubNode(ecb, marked, edge.m_End, localConnectNodes, localConnectSet);
+                        CollectAndMarkSubNode(ecb, marked, edge.m_Start, skipInternallyWiredLocalNodes, localConnectNodes, localConnectSet);
+                        CollectAndMarkSubNode(ecb, marked, edge.m_End, skipInternallyWiredLocalNodes, localConnectNodes, localConnectSet);
                     }
                     else if (EntityManager.HasComponent<Game.Net.Node>(subNet))
                     {
-                        CollectAndMarkSubNode(ecb, marked, subNet, localConnectNodes, localConnectSet);
+                        CollectAndMarkSubNode(ecb, marked, subNet, skipInternallyWiredLocalNodes, localConnectNodes, localConnectSet);
                     }
                 }
             }
@@ -958,6 +1018,7 @@ namespace UndoLastAction
                     {
                         MarkBuildingExternalHookup(
                             ecb, marked, subObj, includeUpgrades: false, includeInternalEdges,
+                            skipInternallyWiredLocalNodes,
                             localConnectNodes, localConnectSet, directStreets, directStreetSet, visited);
                     }
                 }
@@ -973,16 +1034,41 @@ namespace UndoLastAction
                     {
                         MarkBuildingExternalHookup(
                             ecb, marked, upg, includeUpgrades: false, includeInternalEdges,
+                            skipInternallyWiredLocalNodes,
                             localConnectNodes, localConnectSet, directStreets, directStreetSet, visited);
                     }
                 }
             }
         }
 
+        private bool HasLiveInternalMiddleEdge(Entity node)
+        {
+            if (!EntityManager.HasBuffer<ConnectedEdge>(node))
+            {
+                return false;
+            }
+            var ceBuf = EntityManager.GetBuffer<ConnectedEdge>(node, true);
+            for (int i = 0; i < ceBuf.Length; i++)
+            {
+                Entity ce = ceBuf[i].m_Edge;
+                if (!IsLive(ce) || !EntityManager.HasComponent<Edge>(ce) || !IsOwnedInternalNet(ce))
+                {
+                    continue;
+                }
+                Edge ceComp = EntityManager.GetComponentData<Edge>(ce);
+                if (ceComp.m_Start != node && ceComp.m_End != node)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private void CollectAndMarkSubNode(
             EntityCommandBuffer ecb,
             HashSet<Entity> marked,
             Entity node,
+            bool skipInternallyWiredLocalNodes,
             List<Entity> localConnectNodes,
             HashSet<Entity> localConnectSet)
         {
@@ -992,12 +1078,116 @@ namespace UndoLastAction
             }
 
             bool hasLocalConnect = EntityManager.HasComponent<Game.Net.LocalConnect>(node);
+            if (hasLocalConnect && skipInternallyWiredLocalNodes &&
+                IsOwnedInternalNet(node) && HasLiveInternalMiddleEdge(node))
+            {
+                return;
+            }
+
             if (hasLocalConnect && localConnectSet.Add(node))
             {
                 localConnectNodes.Add(node);
             }
 
             if (hasLocalConnect || !IsOwnedInternalNet(node))
+            {
+                MarkUpdated(ecb, marked, node);
+            }
+        }
+
+        internal void MarkBuildingSubAreasAndSubObjectsUpdated(
+            EntityCommandBuffer ecb,
+            HashSet<Entity> marked,
+            Entity root,
+            bool includeUpgrades,
+            bool includeSubObjects,
+            HashSet<Entity> visited = null)
+        {
+            visited ??= new HashSet<Entity>();
+            if (!IsLive(root) || !visited.Add(root))
+            {
+                return;
+            }
+
+            if (EntityManager.HasBuffer<Game.Areas.SubArea>(root))
+            {
+                var subAreas = EntityManager.GetBuffer<Game.Areas.SubArea>(root, true);
+                for (int i = 0; i < subAreas.Length; i++)
+                {
+                    MarkUpdated(ecb, marked, subAreas[i].m_Area);
+                }
+            }
+
+            if (EntityManager.HasBuffer<Game.Net.SubNet>(root))
+            {
+                var subNets = EntityManager.GetBuffer<Game.Net.SubNet>(root, true);
+                for (int i = 0; i < subNets.Length; i++)
+                {
+                    Entity subNet = subNets[i].m_SubNet;
+                    if (!IsLive(subNet)) continue;
+
+                    if (EntityManager.HasComponent<Edge>(subNet))
+                    {
+                        Edge edge = EntityManager.GetComponentData<Edge>(subNet);
+                        TryMarkNonLocalConnectInternalNodeUpdated(ecb, marked, edge.m_Start);
+                        TryMarkNonLocalConnectInternalNodeUpdated(ecb, marked, edge.m_End);
+                    }
+                    else
+                    {
+                        TryMarkNonLocalConnectInternalNodeUpdated(ecb, marked, subNet);
+                    }
+                }
+            }
+
+            if (includeSubObjects && EntityManager.HasBuffer<Game.Objects.SubObject>(root))
+            {
+                var subObjs = EntityManager.GetBuffer<Game.Objects.SubObject>(root, true);
+                for (int i = 0; i < subObjs.Length; i++)
+                {
+                    Entity subObj = subObjs[i].m_SubObject;
+                    if (subObj == root || !IsLive(subObj))
+                    {
+                        continue;
+                    }
+
+                    if (EntityManager.HasBuffer<Game.Net.SubLane>(subObj) ||
+                        EntityManager.HasComponent<Game.Objects.SpawnLocation>(subObj) ||
+                        EntityManager.HasBuffer<Game.Areas.SubArea>(subObj))
+                    {
+                        MarkUpdated(ecb, marked, subObj);
+                    }
+                    MarkBuildingSubAreasAndSubObjectsUpdated(
+                        ecb, marked, subObj, includeUpgrades: false, includeSubObjects: true, visited);
+                }
+            }
+
+            if (includeUpgrades && EntityManager.HasBuffer<Game.Buildings.InstalledUpgrade>(root))
+            {
+                var upgrades = EntityManager.GetBuffer<Game.Buildings.InstalledUpgrade>(root, true);
+                for (int i = 0; i < upgrades.Length; i++)
+                {
+                    Entity upg = upgrades[i].m_Upgrade;
+                    if (IsLive(upg))
+                    {
+                        MarkUpdated(ecb, marked, upg);
+                        MarkBuildingSubAreasAndSubObjectsUpdated(
+                            ecb, marked, upg, includeUpgrades: false, includeSubObjects, visited);
+                    }
+                }
+            }
+        }
+
+        private void TryMarkNonLocalConnectInternalNodeUpdated(
+            EntityCommandBuffer ecb,
+            HashSet<Entity> marked,
+            Entity node)
+        {
+            if (IsLive(node) &&
+                EntityManager.HasComponent<Game.Net.Node>(node) &&
+                !EntityManager.HasComponent<Edge>(node) &&
+                IsOwnedInternalNet(node) &&
+                EntityManager.HasBuffer<Game.Net.SubLane>(node) &&
+                !EntityManager.HasComponent<Game.Net.LocalConnect>(node))
             {
                 MarkUpdated(ecb, marked, node);
             }
