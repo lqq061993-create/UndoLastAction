@@ -42,6 +42,10 @@ namespace UndoLastAction
         private int m_ActiveTotalWork;
         private int m_ActiveCompletedWork;
         private int m_ActiveSkippedWork;
+        private int m_ActiveSkippedMissingStop;
+        private int m_ActiveSkippedMovedTarget;
+        private int m_ActiveSkippedRoadConflict;
+        private int m_ActiveSkippedOccupiedLot;
         private int m_ActiveWaitFrames;
         private int m_LastBarrierWaitFrame = -1;
         private int m_BarrierWaitFrames;
@@ -68,6 +72,11 @@ namespace UndoLastAction
         private int m_FinishedSkippedCount;
         private int m_FinishedTotalCount;
         private int m_FinishedNotCapturedCount;
+        private int m_ToastSeq;
+        private bool m_ToastIsRedo;
+        private string m_ToastKind = "none";
+        private string m_ToastLabel = string.Empty;
+        private string m_ToastSkipReason = string.Empty;
 
         public bool IsReplaying => m_ActiveTx != null && !m_ActivePaused;
         public bool HasActiveUndo => m_ActiveTx != null;
@@ -98,6 +107,7 @@ namespace UndoLastAction
             m_FinishedSkippedCount = 0;
             m_FinishedTotalCount = 0;
             m_FinishedNotCapturedCount = 0;
+            m_ToastSkipReason = string.Empty;
         }
 
         public void ClearNonAlertFinishedNotice()
@@ -234,6 +244,7 @@ namespace UndoLastAction
                     CreatedUnixSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                     HasRoadBuildReconciliation = top.HasRoadBuildReconciliation,
                     HasSemanticUpgradeOrReplace = top.HasSemanticUpgradeOrReplace,
+                    PrimaryLabel = top.PrimaryLabel ?? string.Empty,
                     Bounds = top.Bounds,
                 }
                 : null;
@@ -244,6 +255,10 @@ namespace UndoLastAction
             m_ActiveTotalWork = totalWork;
             m_ActiveCompletedWork = 0;
             m_ActiveSkippedWork = 0;
+            m_ActiveSkippedMissingStop = 0;
+            m_ActiveSkippedMovedTarget = 0;
+            m_ActiveSkippedRoadConflict = 0;
+            m_ActiveSkippedOccupiedLot = 0;
             m_ActiveWaitFrames = 0;
             m_ActiveDeletedSubTotal = delWork;
             m_ActiveRouteIndex = 0;
@@ -334,6 +349,10 @@ namespace UndoLastAction
             m_ActiveTotalWork = 0;
             m_ActiveCompletedWork = 0;
             m_ActiveSkippedWork = 0;
+            m_ActiveSkippedMissingStop = 0;
+            m_ActiveSkippedMovedTarget = 0;
+            m_ActiveSkippedRoadConflict = 0;
+            m_ActiveSkippedOccupiedLot = 0;
             m_ActiveWaitFrames = 0;
             m_LastBarrierWaitFrame = -1;
             m_BarrierWaitFrames = 0;
@@ -401,6 +420,7 @@ namespace UndoLastAction
                 !ValidateInPlacePatches(em, m_ActiveTx, beforeFirstWrite: m_ActivePhaseIndex == 0, pausedSincePhase0: m_PausedSincePhase0, out string conflictReason))
             {
                 m_ActiveSkippedWork = m_ActiveTotalWork - m_ActiveCompletedWork;
+                m_ActiveSkippedRoadConflict += Math.Max(1, m_ActiveTx.InPlaceNetPatches.Count);
                 StatusLogger.Write($"[State: undo-road-conflict, Step: {m_ActiveTx.StepId}, Phase: {phase}, Reason: {conflictReason}]");
                 FailActiveReplay(deletionUndo, "UndoRoadConflict");
                 completed = true;
@@ -475,6 +495,10 @@ namespace UndoLastAction
                     SelectiveUndoUiSnapshot delUi = deletionUndo.GetUiSnapshot(m_ActiveMask);
                     m_ActiveCompletedWork += delUi.FinishedRestoredCount;
                     m_ActiveSkippedWork += delUi.FinishedSkippedCount;
+                    if (m_ActiveTx.DeletedSnapshot != null)
+                    {
+                        m_ActiveSkippedOccupiedLot += m_ActiveTx.DeletedSnapshot.OccupiedSkippedCount;
+                    }
                     m_ActiveUsingDeletionUndo = false;
                     m_ActivePhaseIndex++;
 
@@ -504,6 +528,7 @@ namespace UndoLastAction
                         out int skipped);
                     m_ActiveCompletedWork += restored;
                     m_ActiveSkippedWork += skipped;
+                    m_ActiveSkippedRoadConflict += skipped;
                     m_ActivePhaseIndex++;
                     if (m_ActivePhaseIndex < m_ActivePhases.Count &&
                         m_ActivePhases[m_ActivePhaseIndex] == GlobalUndoExecutionPhase.WaitingPostInPlaceNets)
@@ -533,6 +558,7 @@ namespace UndoLastAction
                             m_PendingInPlaceRefreshBuildings, out int rRestored, out int rSkipped);
                         m_ActiveCompletedWork += rRestored;
                         m_ActiveSkippedWork += rSkipped;
+                        m_ActiveSkippedMovedTarget += rSkipped;
                     }
                     if (m_ActiveTx.AreaDistrictChanges.Count > 0)
                     {
@@ -540,6 +566,7 @@ namespace UndoLastAction
                             out int aRestored, out int aSkipped);
                         m_ActiveCompletedWork += aRestored;
                         m_ActiveSkippedWork += aSkipped;
+                        m_ActiveSkippedMovedTarget += aSkipped;
                     }
                     m_ActivePhaseIndex++;
                     break;
@@ -560,9 +587,14 @@ namespace UndoLastAction
                         RouteChangeRecord rec = m_ActiveTx.RouteChanges[m_ActiveRouteIndex++];
                         ExecuteSingleRouteChange(
                             em, ecb, in rec, m_PendingInverseTx, m_EntityRemaps,
-                            out bool emittedTemp, out bool restored, out bool skipped);
+                            out bool emittedTemp, out bool restored, out bool skipped, out bool skippedMissingStop);
                         if (restored) m_ActiveCompletedWork++;
-                        if (skipped) m_ActiveSkippedWork++;
+                        if (skipped)
+                        {
+                            m_ActiveSkippedWork++;
+                            if (skippedMissingStop) m_ActiveSkippedMissingStop++;
+                            else m_ActiveSkippedMovedTarget++;
+                        }
                         if (emittedTemp)
                         {
                             // Strictly 1 route per 2-frame Temp -> ApplyTool cycle.
@@ -630,6 +662,7 @@ namespace UndoLastAction
             m_FinishedSkippedCount = m_ActiveSkippedWork;
             m_FinishedTotalCount = m_ActiveTotalWork;
             m_FinishedNotCapturedCount = notCaptured;
+            RecordCompletionToast(tx, wasRedo);
             if (wasRedo)
             {
                 m_FinishedNotice = (m_ActiveSkippedWork > 0 || truncated || notCaptured > 0)
@@ -671,6 +704,38 @@ namespace UndoLastAction
             RefreshIdleNotice();
         }
 
+        private void RecordCompletionToast(GlobalUndoTransaction tx, bool wasRedo)
+        {
+            m_ToastSeq++;
+            m_ToastIsRedo = wasRedo;
+            m_ToastKind = tx != null ? GlobalUndoPolicy.FormatActionKindCode(tx.Kind) : "none";
+            m_ToastLabel = tx?.PrimaryLabel ?? string.Empty;
+            m_ToastSkipReason = FormatSkipReasonSummary(
+                m_ActiveSkippedMissingStop,
+                m_ActiveSkippedMovedTarget,
+                m_ActiveSkippedRoadConflict,
+                m_ActiveSkippedOccupiedLot);
+        }
+
+        internal static string FormatSkipReasonSummary(
+            int missingStop,
+            int movedTarget,
+            int roadConflict,
+            int occupiedLot)
+        {
+            if (missingStop <= 0 && movedTarget <= 0 && roadConflict <= 0 && occupiedLot <= 0)
+            {
+                return string.Empty;
+            }
+
+            var parts = new List<string>(4);
+            if (missingStop > 0) parts.Add("missing_stop:" + missingStop);
+            if (roadConflict > 0) parts.Add("road_conflict:" + roadConflict);
+            if (movedTarget > 0) parts.Add("moved_target:" + movedTarget);
+            if (occupiedLot > 0) parts.Add("occupied_lot:" + occupiedLot);
+            return string.Join(";", parts);
+        }
+
         private void FailActiveReplay(SnapshotReplay deletionUndo, string reason)
         {
             m_FinishedRestoredCount = m_ActiveCompletedWork;
@@ -680,6 +745,7 @@ namespace UndoLastAction
                 ? m_ActiveTx.DeletedSnapshot.NotCaptured.GetFilteredSum(m_ActiveMask)
                 : 0;
             m_FinishedNotice = string.IsNullOrEmpty(reason) ? "UndoError" : reason;
+            RecordCompletionToast(m_ActiveTx, m_ActiveIsRedo);
 
             if (m_ActiveUsingDeletionUndo && deletionUndo != null && deletionUndo.HasActiveUndo)
                 deletionUndo.StopActiveUndo();

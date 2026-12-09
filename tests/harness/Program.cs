@@ -130,9 +130,15 @@ internal static partial class HarnessProgram
         Run("scenario 90 (Transport Route Create/Modify/Delete Undo -> Redo round-trip via Temp -> ApplyRoutesSystem with closing loop & color)", ScenarioRouteCreateModifyDeleteUndoRedo);
         Run("scenario 91 (Transport Route demolished stop graceful degradation, conflict guard, and UndoTrackRoutes toggle)", ScenarioRouteDemolishedStopDegradationAndToggle);
         Run("scenario 92 (History ActionBounds aggregation, Camera Jump gameplay-only focus, and zero-cost Preview Overlay toggle)", ScenarioHistoryBoundsCameraJumpAndZeroCostOverlay);
+        Run("scenario 93 (Surface/Lot/Extractor/Space create/modify/delete with SurfaceLayerData, owned-lot guard, and toggle)", ScenarioSurfaceLotSpaceUndoRedoAndOwnershipGuard);
+        Run("scenario 94 (Area Tool multi-frame vertex-drag coalescing preserves First-Write-Wins polygon)", ScenarioAreaToolVertexDragCoalescing);
+        Run("scenario 95 (ServiceUpgrade classification + parent building refresh, and intersection TrafficLight/Roundabout ConnectedEdge refresh)", ScenarioServiceUpgradeAndIntersectionTrafficRules);
+        Run("scenario 96 (ActionLabelResolver localized prefab name, HistoryJson label, inverse propagation, and Toast UI bindings)", ScenarioActionLabelResolverAndToastBindings);
+        Run("scenario 97 (Structured skip reasons report missing_stop, moved_target, and road_conflict cleanly)", ScenarioStructuredSkipReasonsReporting);
+        Run("scenario 98 (Third-party build mods capture cleanly with Line Tool coalescing while Move It yields Ctrl+Z)", ScenarioThirdPartyBuildModsAndMoveItYield);
 
         Console.WriteLine(s_Failures == 0
-            ? "Undo harness: 92 scenarios, " + s_Checks + " checks passed"
+            ? "Undo harness: 98 scenarios, " + s_Checks + " checks passed"
             : "Undo harness: " + s_Failures + " of " + s_Checks + " checks failed");
         return s_Failures == 0 ? 0 : 1;
     }

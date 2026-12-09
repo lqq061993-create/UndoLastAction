@@ -98,11 +98,13 @@ namespace UndoLastAction
             EntityRemapTable remaps,
             out bool emittedTemp,
             out bool restored,
-            out bool skipped)
+            out bool skipped,
+            out bool skippedMissingStop)
         {
             emittedTemp = false;
             restored = false;
             skipped = false;
+            skippedMissingStop = false;
 
             switch (rec.Mode)
             {
@@ -185,6 +187,7 @@ namespace UndoLastAction
                             out List<WaypointDefinition> defs, out RouteWaypointSnapshot[] resolvedTarget))
                     {
                         skipped = true;
+                        skippedMissingStop = true;
                         return;
                     }
 
@@ -235,6 +238,7 @@ namespace UndoLastAction
                             out List<WaypointDefinition> defs, out RouteWaypointSnapshot[] resolvedTarget))
                     {
                         skipped = true;
+                        skippedMissingStop = true;
                         return;
                     }
 

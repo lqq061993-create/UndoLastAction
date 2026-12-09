@@ -67,6 +67,7 @@ namespace UndoLastAction
                 TrackTerrain = s.UndoTrackTerrain,
                 TrackRelocate = s.UndoTrackRelocate,
                 TrackAreaDistrict = s.UndoTrackAreaDistrict,
+                TrackSurfacesAndLots = s.UndoTrackSurfacesAndLots,
                 TrackRoutes = s.UndoTrackRoutes,
                 CoalesceBrushStrokes = s.CoalesceBrushStrokes,
             };
@@ -175,6 +176,10 @@ namespace UndoLastAction
             {
                 tx.Bounds = ComputeTransactionBounds(tx);
             }
+            if (string.IsNullOrEmpty(tx.PrimaryLabel))
+            {
+                tx.PrimaryLabel = ActionLabelResolver.ResolveTransactionLabel(tx);
+            }
             tx.ClearTransientState();
             SyncHistoryDepthLimit();
             m_CaptureFailedCount = 0;
@@ -269,8 +274,10 @@ namespace UndoLastAction
                 hasZone: tx.ZoneChanges.Count > 0,
                 hasTerrain: tx.TerrainPatch != null && tx.TerrainPatch.TileCount > 0,
                 hasRelocate: tx.RelocatePatches.Count > 0,
-                hasAreaDistrict: tx.AreaDistrictChanges.Count > 0,
-                hasRoute: tx.RouteChanges.Count > 0);
+                hasAreaDistrict: tx.DistrictOnlyCount > 0,
+                hasRoute: tx.RouteChanges.Count > 0,
+                hasSurfaceArea: tx.SurfaceAreaCount > 0,
+                hasOnlyServiceUpgrade: tx.HasOnlyServiceUpgradeCreated);
         }
 
         public void FlushOpenStroke()
@@ -429,10 +436,10 @@ namespace UndoLastAction
                 CaptureTempOriginalsPreApply(em, tempQuery, deletionUndo, m_OpenStroke, in opts);
             }
 
-            if (opts.TrackAreaDistrict && hasTemp &&
+            if ((opts.TrackAreaDistrict || opts.TrackSurfacesAndLots) && hasTemp &&
                 (GlobalUndoPolicy.IsAreaToolId(toolId) || GlobalUndoPolicy.IsBulldozeToolId(toolId)))
             {
-                CaptureAreaDistrictPreApply(em, tempQuery, m_OpenStroke);
+                CaptureAreaDistrictPreApply(em, tempQuery, m_OpenStroke, in opts);
             }
 
             if (opts.TrackRoutes && hasTemp &&
@@ -616,7 +623,9 @@ namespace UndoLastAction
                 TrackTerrain = opts.TrackTerrain,
                 TrackRelocate = opts.TrackRelocate,
                 TrackAreaDistrict = opts.TrackAreaDistrict,
+                TrackSurfacesAndLots = opts.TrackSurfacesAndLots,
                 TrackRoutes = opts.TrackRoutes,
+                UndoToastEnabled = Mod.Settings == null || Mod.Settings.EnableUndoToast,
                 PreviewOverlayEnabled = Mod.Settings != null && Mod.Settings.EnableHistoryPreviewOverlay,
                 ExternalToolYielding = yielding,
                 ExternalToolName = yielding ? (string.IsNullOrEmpty(activeToolId) ? activeToolType : activeToolId) : string.Empty,
@@ -630,6 +639,11 @@ namespace UndoLastAction
                 TerrainMemoryKB = (int)((m_History.TotalTerrainBytes + m_RedoStack.TotalTerrainBytes) / 1024L),
                 HistoryRevision = m_HistoryRevision,
                 HistoryJson = m_CachedHistoryJson,
+                ToastSeq = m_ToastSeq,
+                ToastIsRedo = m_ToastIsRedo,
+                ToastKind = m_ToastKind ?? "none",
+                ToastLabel = m_ToastLabel ?? string.Empty,
+                ToastSkipReason = m_ToastSkipReason ?? string.Empty,
             };
         }
     }

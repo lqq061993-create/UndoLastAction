@@ -253,6 +253,56 @@ internal static class PolicyTests
         var defaultSettings = new Settings(null);
         Check(defaultSettings.UndoTrackRoutes && !defaultSettings.EnableHistoryPreviewOverlay,
             "Settings defaults enable UndoTrackRoutes and keep EnableHistoryPreviewOverlay off by default.");
+
+        // Stage 1 (v1.1) policy checks: SurfaceArea, ServiceUpgrade, Toast, Area/LineTool coalescing, Third-Party mods
+        Check(defaultSettings.UndoTrackSurfacesAndLots && defaultSettings.EnableUndoToast,
+            "Settings defaults enable UndoTrackSurfacesAndLots and EnableUndoToast.");
+        var s1Opts = GlobalUndoTrackOptions.AllEnabled;
+        Check(GlobalUndoPolicy.ClassifyActionKind("Area Tool", false, false, false, false, false, false, false, false, hasRoute: false, hasSurfaceArea: true) == GlobalUndoActionKind.SurfaceArea,
+            "Pure surface/lot edit classifies as GlobalUndoActionKind.SurfaceArea.");
+        Check(GlobalUndoPolicy.ClassifyActionKind("Object Tool", true, false, false, false, false, false, false, false, hasRoute: false, hasSurfaceArea: false, hasOnlyServiceUpgrade: true) == GlobalUndoActionKind.ServiceUpgrade,
+            "Pure building upgrade creation classifies as GlobalUndoActionKind.ServiceUpgrade.");
+        Check(GlobalUndoPolicy.FormatActionKindCode(GlobalUndoActionKind.SurfaceArea) == "surface" &&
+              GlobalUndoPolicy.FormatActionKindCode(GlobalUndoActionKind.ServiceUpgrade) == "service_upgrade",
+            "FormatActionKindCode emits 'surface' and 'service_upgrade'.");
+        Check(GlobalUndoPolicy.IsKindTracked(in s1Opts, GlobalUndoActionKind.SurfaceArea),
+            "SurfaceArea is tracked when TrackSurfacesAndLots is true.");
+        s1Opts.TrackSurfacesAndLots = false;
+        Check(!GlobalUndoPolicy.IsKindTracked(in s1Opts, GlobalUndoActionKind.SurfaceArea),
+            "SurfaceArea is suppressed when TrackSurfacesAndLots is false.");
+        Check(GlobalUndoPolicy.CanCoalesceStroke("Area Tool", isBrushing: false, coalesceBrushStrokes: true) &&
+              !GlobalUndoPolicy.CanCoalesceStroke("Area Tool", isBrushing: false, coalesceBrushStrokes: false),
+            "Area Tool coalesces vertex drags when coalesceBrushStrokes is enabled.");
+        Check(GlobalUndoPolicy.RecognizeThirdPartyBuildMod("Anarchy Tool", "") == ThirdPartyBuildModKind.Anarchy &&
+              GlobalUndoPolicy.RecognizeThirdPartyBuildMod("Line Tool", "") == ThirdPartyBuildModKind.LineTool &&
+              GlobalUndoPolicy.RecognizeThirdPartyBuildMod("Road Builder", "") == ThirdPartyBuildModKind.RoadBuilder &&
+              GlobalUndoPolicy.RecognizeThirdPartyBuildMod("Find It", "") == ThirdPartyBuildModKind.FindIt &&
+              GlobalUndoPolicy.RecognizeThirdPartyBuildMod("Plop the Growables", "") == ThirdPartyBuildModKind.PlopTheGrowables &&
+              GlobalUndoPolicy.RecognizeThirdPartyBuildMod("Move It", "") == ThirdPartyBuildModKind.None,
+            "RecognizeThirdPartyBuildMod identifies supported build mods while leaving Move It in external-yield group.");
+        Check(GlobalUndoPolicy.CanCoalesceStroke("Line Tool", isBrushing: false, coalesceBrushStrokes: true),
+            "Line Tool coalesces continuous placements when coalesceBrushStrokes is enabled.");
+        string s1Json = GlobalUndoPolicy.SerializeHistoryJson(new[]
+        {
+            new GlobalUndoStepSummary
+            {
+                StepId = 11,
+                Kind = GlobalUndoActionKind.SurfaceArea,
+                ToolId = "Area Tool",
+                ItemCount = 2,
+                SurfaceAreaCount = 2,
+                HasBounds = true,
+                PrimaryLabel = "Concrete Surface",
+            }
+        });
+        Check(s1Json.Contains("\"kind\":\"surface\"") && s1Json.Contains("\"surfaces\":2") && s1Json.Contains("\"label\":\"Concrete Surface\""),
+            "SerializeHistoryJson emits surface kind, surfaces count, and primary label.");
+        Check(bindings.Contains("globalUndoTrackSurfacesAndLots") && bindings.Contains("optUndoToast") &&
+              bindings.Contains("undoToastSeq") && bindings.Contains("undoToastLabel") && bindings.Contains("undoToastSkipReason"),
+            "UI bindings expose surface tracking and Toast/skip-reason state.");
+        Check(hud.Contains("GlobalUndoTrackSurfacesAndLots") && hud.Contains("entry.surfaces") &&
+              hud.Contains("entry.label") && hud.Contains("formatSkipReasons") && hud.Contains("toastPill"),
+            "Global undo HUD renders surface chip, asset labels, skip reasons, and compact Toast pill.");
     }
 }
 

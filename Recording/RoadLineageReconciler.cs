@@ -55,6 +55,13 @@ namespace UndoLastAction
                 }
             }
 
+            bool liveHasRoundabout = em.HasComponent<Roundabout>(entity);
+            if (liveHasRoundabout != before.HasRoundabout ||
+                (liveHasRoundabout && math.abs(em.GetComponentData<Roundabout>(entity).m_Radius - before.RoundaboutRadius) > 1e-3f))
+            {
+                return true;
+            }
+
             bool liveHasCustomColor = em.HasComponent<NetCustomColorVariation>(entity);
             if (liveHasCustomColor != before.HasCustomColor ||
                 (liveHasCustomColor && em.GetComponentData<NetCustomColorVariation>(entity).m_ColorSet != before.CustomColor))
@@ -105,6 +112,12 @@ namespace UndoLastAction
                 {
                     return false;
                 }
+            }
+            if (em.HasComponent<Roundabout>(entity) != before.HasRoundabout) return false;
+            if (before.HasRoundabout &&
+                math.abs(em.GetComponentData<Roundabout>(entity).m_Radius - before.RoundaboutRadius) > 1e-3f)
+            {
+                return false;
             }
             if (em.HasComponent<NetElevation>(entity) != before.HasElevation) return false;
             if (before.HasElevation &&
@@ -1221,6 +1234,13 @@ namespace UndoLastAction
                 }
             }
 
+            bool liveHasRoundabout = em.HasComponent<Roundabout>(entity);
+            if (liveHasRoundabout != before.HasRoundabout ||
+                (liveHasRoundabout && math.abs(em.GetComponentData<Roundabout>(entity).m_Radius - before.RoundaboutRadius) > 1e-3f))
+            {
+                return true;
+            }
+
             bool liveHasCustomColor = em.HasComponent<NetCustomColorVariation>(entity);
             if (liveHasCustomColor != before.HasCustomColor ||
                 (liveHasCustomColor && em.GetComponentData<NetCustomColorVariation>(entity).m_ColorSet != before.CustomColor))
@@ -1300,11 +1320,19 @@ namespace UndoLastAction
                 Entity e = created[i];
                 if (!IsAlivePermanent(em, e)) continue;
                 if (reconciledSkipCreated != null && reconciledSkipCreated.Contains(e)) continue;
+                if (tx.RecordedAreaDistrictEntities != null && tx.RecordedAreaDistrictEntities.Contains(e)) continue;
                 if (tx.CreatedEntitySet.Contains(e)) continue;
 
                 if (em.HasComponent<Vehicle>(e) || em.HasComponent<Creature>(e) || em.HasComponent<Game.Objects.Moving>(e) ||
                     em.HasComponent<Lane>(e) || em.HasComponent<MapTile>(e) || em.HasComponent<District>(e) ||
                     em.HasComponent<OverlayDistrict>(e) || em.HasComponent<Block>(e) || em.HasComponent<Game.Tools.Brush>(e))
+                {
+                    continue;
+                }
+
+                // When Area Tool creates a standalone Surface/Lot/Extractor/Space, AreaDistrictTracker owns it
+                // (so disabling UndoTrackSurfacesAndLots suppresses it instead of leaking into Build).
+                if (GlobalUndoPolicy.IsAreaToolId(tx.SourceToolId) && IsTrackedSurfaceOrLotArea(em, e))
                 {
                     continue;
                 }
@@ -1335,6 +1363,7 @@ namespace UndoLastAction
                 if (tx.CreatedEntities.Count >= SnapshotReplay.MaxEntitiesPerSnapshot) break;
 
                 Entity prefab = em.HasComponent<PrefabRef>(e) ? em.GetComponentData<PrefabRef>(e).m_Prefab : Entity.Null;
+                bool isServiceUpgrade = em.HasComponent<Game.Buildings.ServiceUpgrade>(e);
                 tx.CreatedEntitySet.Add(e);
                 tx.CreatedEntities.Add(new CreatedEntityRecord
                 {
@@ -1342,6 +1371,7 @@ namespace UndoLastAction
                     Prefab = prefab,
                     HasOwner = hasOwner,
                     OwnerEntity = ownerEntity,
+                    IsServiceUpgrade = isServiceUpgrade,
                 });
             }
         }

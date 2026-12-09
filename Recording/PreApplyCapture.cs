@@ -193,6 +193,13 @@ namespace UndoLastAction
                             continue;
                         }
 
+                        if (opts.TrackSurfacesAndLots &&
+                            (GlobalUndoPolicy.IsAreaToolId(tx.SourceToolId) || GlobalUndoPolicy.IsBulldozeToolId(tx.SourceToolId)) &&
+                            IsTrackedSurfaceOrLotArea(em, orig) && !em.HasComponent<Owner>(orig))
+                        {
+                            continue;
+                        }
+
                         bool isOrigEdge = em.HasComponent<Edge>(orig);
                         bool isOrigNode = em.HasComponent<NetNode>(orig) && !isOrigEdge;
                         bool isNetOrig = isOrigEdge || isOrigNode;
@@ -372,6 +379,8 @@ namespace UndoLastAction
                 OwnerEntity = ownerEnt,
                 HasUpgraded = em.HasComponent<Upgraded>(orig),
                 UpgradedFlags = em.HasComponent<Upgraded>(orig) ? em.GetComponentData<Upgraded>(orig).m_Flags : default,
+                HasRoundabout = em.HasComponent<Roundabout>(orig),
+                RoundaboutRadius = em.HasComponent<Roundabout>(orig) ? em.GetComponentData<Roundabout>(orig).m_Radius : 0f,
                 HasCustomColor = em.HasComponent<NetCustomColorVariation>(orig),
                 CustomColor = em.HasComponent<NetCustomColorVariation>(orig) ? em.GetComponentData<NetCustomColorVariation>(orig).m_ColorSet : default,
                 HasElevation = em.HasComponent<NetElevation>(orig),

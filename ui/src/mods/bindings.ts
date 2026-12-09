@@ -43,8 +43,15 @@ export const globalUndoTrackZone$ = bindValue<boolean>(GROUP, "globalUndoTrackZo
 export const globalUndoTrackTerrain$ = bindValue<boolean>(GROUP, "globalUndoTrackTerrain", true);
 export const globalUndoTrackRelocate$ = bindValue<boolean>(GROUP, "globalUndoTrackRelocate", true);
 export const globalUndoTrackAreaDistrict$ = bindValue<boolean>(GROUP, "globalUndoTrackAreaDistrict", true);
+export const globalUndoTrackSurfacesAndLots$ = bindValue<boolean>(GROUP, "globalUndoTrackSurfacesAndLots", true);
 export const globalUndoTrackRoutes$ = bindValue<boolean>(GROUP, "globalUndoTrackRoutes", true);
+export const optUndoToast$ = bindValue<boolean>(GROUP, "optUndoToast", true);
 export const globalUndoPreviewOverlay$ = bindValue<boolean>(GROUP, "globalUndoPreviewOverlay", false);
+export const undoToastSeq$ = bindValue<number>(GROUP, "undoToastSeq", 0);
+export const undoToastIsRedo$ = bindValue<boolean>(GROUP, "undoToastIsRedo", false);
+export const undoToastKind$ = bindValue<string>(GROUP, "undoToastKind", "none");
+export const undoToastLabel$ = bindValue<string>(GROUP, "undoToastLabel", "");
+export const undoToastSkipReason$ = bindValue<string>(GROUP, "undoToastSkipReason", "");
 export const globalUndoTerrainMemKB$ = bindValue<number>(GROUP, "globalUndoTerrainMemKB", 0);
 export const globalUndoYielding$ = bindValue<boolean>(GROUP, "globalUndoYielding", false);
 export const globalUndoYieldingTool$ = bindValue<string>(GROUP, "globalUndoYieldingTool", "");
@@ -119,11 +126,13 @@ export interface GlobalUndoHistoryEntry {
     inPlace: number;
     relocates?: number;
     districts?: number;
+    surfaces?: number;
     routes?: number;
     zones: number;
     tiles?: number;
     terrainEvicted?: boolean;
     hasBounds?: boolean;
+    label?: string;
     ts: number;
 }
 
@@ -150,8 +159,15 @@ export function useGlobalUndoState() {
         trackTerrain: useValue(globalUndoTrackTerrain$),
         trackRelocate: useValue(globalUndoTrackRelocate$),
         trackAreaDistrict: useValue(globalUndoTrackAreaDistrict$),
+        trackSurfacesAndLots: useValue(globalUndoTrackSurfacesAndLots$),
         trackRoutes: useValue(globalUndoTrackRoutes$),
+        undoToastEnabled: useValue(optUndoToast$),
         previewOverlay: useValue(globalUndoPreviewOverlay$),
+        toastSeq: useValue(undoToastSeq$),
+        toastIsRedo: useValue(undoToastIsRedo$),
+        toastKind: useValue(undoToastKind$),
+        toastLabel: useValue(undoToastLabel$),
+        toastSkipReason: useValue(undoToastSkipReason$),
         terrainMemKB: useValue(globalUndoTerrainMemKB$),
         yielding: useValue(globalUndoYielding$),
         yieldingTool: useValue(globalUndoYieldingTool$),

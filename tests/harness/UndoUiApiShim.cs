@@ -85,5 +85,11 @@ namespace UndoLastAction
     {
         internal static bool RuntimeActive = true;
         internal static UndoReplaySystem Replay;
+        internal static Func<string, string> TestLocalizedEntryResolver;
+
+        internal static string ResolveLocalizedEntry(string entryId)
+        {
+            return TestLocalizedEntryResolver?.Invoke(entryId);
+        }
     }
 }

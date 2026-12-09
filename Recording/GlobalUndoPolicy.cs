@@ -17,6 +17,8 @@ namespace UndoLastAction
         Relocate = 8,
         District = 9,
         Route = 10,
+        SurfaceArea = 11,
+        ServiceUpgrade = 12,
     }
 
     public enum GlobalUndoExecutionPhase
@@ -31,6 +33,16 @@ namespace UndoLastAction
         WaitingPostInPlaceNets = 7,
         RestoringInPlaceObjectsAndAreas = 8,
         RestoringRoutes = 9,
+    }
+
+    public enum ThirdPartyBuildModKind
+    {
+        None = 0,
+        Anarchy = 1,
+        LineTool = 2,
+        RoadBuilder = 3,
+        FindIt = 4,
+        PlopTheGrowables = 5,
     }
 
     public enum ZoneRestoreVerdict
@@ -51,6 +63,7 @@ namespace UndoLastAction
         public bool TrackTerrain;
         public bool TrackRelocate;
         public bool TrackAreaDistrict;
+        public bool TrackSurfacesAndLots;
         public bool TrackRoutes;
         public bool CoalesceBrushStrokes;
 
@@ -64,12 +77,13 @@ namespace UndoLastAction
             TrackTerrain = true,
             TrackRelocate = true,
             TrackAreaDistrict = true,
+            TrackSurfacesAndLots = true,
             TrackRoutes = true,
             CoalesceBrushStrokes = true,
         };
 
         public bool AnyCategoryEnabled =>
-            TrackBuild || TrackBulldoze || TrackUpgrade || TrackZone || TrackTerrain || TrackRelocate || TrackAreaDistrict || TrackRoutes;
+            TrackBuild || TrackBulldoze || TrackUpgrade || TrackZone || TrackTerrain || TrackRelocate || TrackAreaDistrict || TrackSurfacesAndLots || TrackRoutes;
 
         public bool Equals(GlobalUndoTrackOptions other) =>
             Enabled == other.Enabled &&
@@ -80,6 +94,7 @@ namespace UndoLastAction
             TrackTerrain == other.TrackTerrain &&
             TrackRelocate == other.TrackRelocate &&
             TrackAreaDistrict == other.TrackAreaDistrict &&
+            TrackSurfacesAndLots == other.TrackSurfacesAndLots &&
             TrackRoutes == other.TrackRoutes &&
             CoalesceBrushStrokes == other.CoalesceBrushStrokes;
 
@@ -98,6 +113,7 @@ namespace UndoLastAction
             if (TrackRelocate) mask |= 128;
             if (TrackAreaDistrict) mask |= 256;
             if (TrackRoutes) mask |= 512;
+            if (TrackSurfacesAndLots) mask |= 1024;
             return mask;
         }
 
@@ -116,11 +132,13 @@ namespace UndoLastAction
         public int InPlaceNetCount;
         public int RelocateCount;
         public int AreaDistrictCount;
+        public int SurfaceAreaCount;
         public int RouteCount;
         public int ZoneBlockCount;
         public int TerrainTileCount;
         public bool TerrainEvicted;
         public bool HasBounds;
+        public string PrimaryLabel;
         public long CreatedUnixSeconds;
     }
 
@@ -182,6 +200,41 @@ namespace UndoLastAction
             "mittool",
             "qmt_tool",
         };
+
+        private static readonly string[] s_AnarchyTokens = { "anarchy" };
+        private static readonly string[] s_LineToolTokens = { "linetool", "line tool", "line_tool" };
+        private static readonly string[] s_RoadBuilderTokens = { "roadbuilder", "road builder", "road_builder" };
+        private static readonly string[] s_FindItTokens = { "findit", "find it", "find_it" };
+        private static readonly string[] s_PlopGrowablesTokens = { "plopthegrowables", "plop the growables", "plop_the_growables" };
+
+        public static ThirdPartyBuildModKind RecognizeThirdPartyBuildMod(string toolId, string toolTypeName)
+        {
+            if (IsExternalUndoTool(toolId, toolTypeName))
+            {
+                return ThirdPartyBuildModKind.None;
+            }
+            if (MatchesAnyToken(toolId, s_LineToolTokens) || MatchesAnyToken(toolTypeName, s_LineToolTokens))
+            {
+                return ThirdPartyBuildModKind.LineTool;
+            }
+            if (MatchesAnyToken(toolId, s_RoadBuilderTokens) || MatchesAnyToken(toolTypeName, s_RoadBuilderTokens))
+            {
+                return ThirdPartyBuildModKind.RoadBuilder;
+            }
+            if (MatchesAnyToken(toolId, s_FindItTokens) || MatchesAnyToken(toolTypeName, s_FindItTokens))
+            {
+                return ThirdPartyBuildModKind.FindIt;
+            }
+            if (MatchesAnyToken(toolId, s_PlopGrowablesTokens) || MatchesAnyToken(toolTypeName, s_PlopGrowablesTokens))
+            {
+                return ThirdPartyBuildModKind.PlopTheGrowables;
+            }
+            if (MatchesAnyToken(toolId, s_AnarchyTokens) || MatchesAnyToken(toolTypeName, s_AnarchyTokens))
+            {
+                return ThirdPartyBuildModKind.Anarchy;
+            }
+            return ThirdPartyBuildModKind.None;
+        }
 
         public static int ClampHistoryDepth(int configured)
         {
@@ -271,6 +324,10 @@ namespace UndoLastAction
                     return options.Enabled && options.TrackRelocate;
                 case GlobalUndoActionKind.District:
                     return options.Enabled && options.TrackAreaDistrict;
+                case GlobalUndoActionKind.SurfaceArea:
+                    return options.Enabled && options.TrackSurfacesAndLots;
+                case GlobalUndoActionKind.ServiceUpgrade:
+                    return options.Enabled && (options.TrackUpgrade || options.TrackBuild);
                 case GlobalUndoActionKind.Route:
                     return options.Enabled && options.TrackRoutes;
                 case GlobalUndoActionKind.Mixed:
@@ -326,7 +383,8 @@ namespace UndoLastAction
             {
                 return false;
             }
-            if (isBrushing || IsUpgradeToolId(toolId))
+            if (isBrushing || IsUpgradeToolId(toolId) || IsAreaToolId(toolId) ||
+                RecognizeThirdPartyBuildMod(toolId, string.Empty) == ThirdPartyBuildModKind.LineTool)
             {
                 return true;
             }
@@ -382,40 +440,52 @@ namespace UndoLastAction
             bool hasTerrain,
             bool hasRelocate,
             bool hasAreaDistrict,
-            bool hasRoute = false)
+            bool hasRoute = false,
+            bool hasSurfaceArea = false,
+            bool hasOnlyServiceUpgrade = false)
         {
             bool hasBuild = hasCreated || hasIncidentalNetAdjustment;
-            if (!hasBuild && !hasDeleted && !hasSemanticUpgradeOrReplace && !hasZone && !hasTerrain && !hasRelocate && !hasAreaDistrict && !hasRoute)
+            if (!hasBuild && !hasDeleted && !hasSemanticUpgradeOrReplace && !hasZone && !hasTerrain && !hasRelocate && !hasAreaDistrict && !hasSurfaceArea && !hasRoute)
             {
                 return GlobalUndoActionKind.None;
             }
 
-            if (IsTerrainToolId(toolId) && hasTerrain && !hasBuild && !hasDeleted && !hasSemanticUpgradeOrReplace && !hasZone && !hasRelocate && !hasAreaDistrict && !hasRoute)
+            if (IsTerrainToolId(toolId) && hasTerrain && !hasBuild && !hasDeleted && !hasSemanticUpgradeOrReplace && !hasZone && !hasRelocate && !hasAreaDistrict && !hasSurfaceArea && !hasRoute)
             {
                 return GlobalUndoActionKind.Terrain;
             }
 
-            if (IsZoneToolId(toolId) && hasZone && !hasBuild && !hasDeleted && !hasSemanticUpgradeOrReplace && !hasTerrain && !hasRelocate && !hasAreaDistrict && !hasRoute)
+            if (IsZoneToolId(toolId) && hasZone && !hasBuild && !hasDeleted && !hasSemanticUpgradeOrReplace && !hasTerrain && !hasRelocate && !hasAreaDistrict && !hasSurfaceArea && !hasRoute)
             {
                 return GlobalUndoActionKind.Zone;
             }
 
-            if (hasAreaDistrict && !hasBuild && !hasDeleted && !hasSemanticUpgradeOrReplace && !hasZone && !hasTerrain && !hasRelocate && !hasRoute)
+            if (hasAreaDistrict && !hasBuild && !hasDeleted && !hasSemanticUpgradeOrReplace && !hasZone && !hasTerrain && !hasRelocate && !hasSurfaceArea && !hasRoute)
             {
                 return GlobalUndoActionKind.District;
             }
 
-            if (hasRoute && !hasBuild && !hasDeleted && !hasSemanticUpgradeOrReplace && !hasZone && !hasTerrain && !hasRelocate && !hasAreaDistrict)
+            if (hasSurfaceArea && !hasBuild && !hasDeleted && !hasSemanticUpgradeOrReplace && !hasZone && !hasTerrain && !hasRelocate && !hasAreaDistrict && !hasRoute)
+            {
+                return GlobalUndoActionKind.SurfaceArea;
+            }
+
+            if (hasRoute && !hasBuild && !hasDeleted && !hasSemanticUpgradeOrReplace && !hasZone && !hasTerrain && !hasRelocate && !hasAreaDistrict && !hasSurfaceArea)
             {
                 return GlobalUndoActionKind.Route;
             }
 
-            if (IsBulldozeToolId(toolId) && hasDeleted && !hasBuild && !hasSemanticUpgradeOrReplace && !hasZone && !hasTerrain && !hasRelocate && !hasAreaDistrict && !hasRoute)
+            if (hasCreated && hasOnlyServiceUpgrade && !hasDeleted && !hasSemanticUpgradeOrReplace && !hasIncidentalNetAdjustment && !hasZone && !hasRelocate && !hasAreaDistrict && !hasSurfaceArea && !hasRoute && !IsTerrainToolId(toolId))
+            {
+                return GlobalUndoActionKind.ServiceUpgrade;
+            }
+
+            if (IsBulldozeToolId(toolId) && hasDeleted && !hasBuild && !hasSemanticUpgradeOrReplace && !hasZone && !hasTerrain && !hasRelocate && !hasAreaDistrict && !hasSurfaceArea && !hasRoute)
             {
                 return GlobalUndoActionKind.Bulldoze;
             }
 
-            if (hasRelocate && !hasBuild && !hasDeleted && !hasSemanticUpgradeOrReplace && !hasZone && !hasAreaDistrict && !hasRoute && !IsTerrainToolId(toolId))
+            if (hasRelocate && !hasBuild && !hasDeleted && !hasSemanticUpgradeOrReplace && !hasZone && !hasAreaDistrict && !hasSurfaceArea && !hasRoute && !IsTerrainToolId(toolId))
             {
                 return GlobalUndoActionKind.Relocate;
             }
@@ -432,13 +502,13 @@ namespace UndoLastAction
 
             // Incidental adjacent-road adjustment / Combine / same-prefab Replace / Split during road build
             // stays Build (even when accompanied by incidental terrain leveling or auto-demolished roadside assets).
-            if (hasIncidentalNetAdjustment && !hasZone && !IsTerrainToolId(toolId) && !IsBulldozeToolId(toolId) && !hasRelocate && !hasAreaDistrict && !hasRoute)
+            if (hasIncidentalNetAdjustment && !hasZone && !IsTerrainToolId(toolId) && !IsBulldozeToolId(toolId) && !hasRelocate && !hasAreaDistrict && !hasSurfaceArea && !hasRoute)
             {
                 return GlobalUndoActionKind.Build;
             }
 
             // Unreconciled road replacing creates new edges while deleting the old edge.
-            if (hasCreated && hasDeleted && !hasZone && !hasTerrain && !hasRelocate && !hasAreaDistrict && !hasRoute)
+            if (hasCreated && hasDeleted && !hasZone && !hasTerrain && !hasRelocate && !hasAreaDistrict && !hasSurfaceArea && !hasRoute)
             {
                 return GlobalUndoActionKind.UpgradeReplace;
             }
@@ -451,6 +521,7 @@ namespace UndoLastAction
             if (hasTerrain) domains++;
             if (hasRelocate) domains++;
             if (hasAreaDistrict) domains++;
+            if (hasSurfaceArea) domains++;
             if (hasRoute) domains++;
 
             if (domains == 1)
@@ -458,6 +529,7 @@ namespace UndoLastAction
                 if (hasTerrain) return GlobalUndoActionKind.Terrain;
                 if (hasZone) return GlobalUndoActionKind.Zone;
                 if (hasAreaDistrict) return GlobalUndoActionKind.District;
+                if (hasSurfaceArea) return GlobalUndoActionKind.SurfaceArea;
                 if (hasRoute) return GlobalUndoActionKind.Route;
                 if (hasRelocate) return GlobalUndoActionKind.Relocate;
                 if (hasDeleted) return GlobalUndoActionKind.Bulldoze;
@@ -465,7 +537,7 @@ namespace UndoLastAction
             }
 
             // Building/road placement may incidentally record terrain leveling; still classify as Build.
-            if (hasBuild && hasTerrain && !hasDeleted && !hasZone && !hasRelocate && !hasAreaDistrict && !hasRoute && !IsTerrainToolId(toolId))
+            if (hasBuild && hasTerrain && !hasDeleted && !hasZone && !hasRelocate && !hasAreaDistrict && !hasSurfaceArea && !hasRoute && !IsTerrainToolId(toolId))
             {
                 return GlobalUndoActionKind.Build;
             }
@@ -571,7 +643,9 @@ namespace UndoLastAction
             bool hasTerrain,
             bool hasRelocate = false,
             bool hasAreaDistrict = false,
-            bool hasRoute = false)
+            bool hasRoute = false,
+            bool hasSurfaceArea = false,
+            bool hasOnlyServiceUpgrade = false)
         {
             GlobalUndoActionKind kind = ClassifyActionKind(
                 toolId,
@@ -583,7 +657,9 @@ namespace UndoLastAction
                 hasTerrain,
                 hasRelocate,
                 hasAreaDistrict,
-                hasRoute);
+                hasRoute,
+                hasSurfaceArea,
+                hasOnlyServiceUpgrade);
             return kind != GlobalUndoActionKind.None && IsKindTracked(in options, kind);
         }
 
@@ -1053,6 +1129,8 @@ namespace UndoLastAction
                 case GlobalUndoActionKind.Terrain: return "terrain";
                 case GlobalUndoActionKind.Relocate: return "relocate";
                 case GlobalUndoActionKind.District: return "district";
+                case GlobalUndoActionKind.SurfaceArea: return "surface";
+                case GlobalUndoActionKind.ServiceUpgrade: return "service_upgrade";
                 case GlobalUndoActionKind.Route: return "route";
                 case GlobalUndoActionKind.Mixed: return "mixed";
                 default: return "none";
@@ -1091,6 +1169,8 @@ namespace UndoLastAction
                 sb.Append(s.RelocateCount);
                 sb.Append(",\"districts\":");
                 sb.Append(s.AreaDistrictCount);
+                sb.Append(",\"surfaces\":");
+                sb.Append(s.SurfaceAreaCount);
                 sb.Append(",\"routes\":");
                 sb.Append(s.RouteCount);
                 sb.Append(",\"zones\":");
@@ -1101,7 +1181,9 @@ namespace UndoLastAction
                 sb.Append(s.TerrainEvicted ? "true" : "false");
                 sb.Append(",\"hasBounds\":");
                 sb.Append(s.HasBounds ? "true" : "false");
-                sb.Append(",\"ts\":");
+                sb.Append(",\"label\":\"");
+                AppendJsonEscaped(sb, s.PrimaryLabel ?? string.Empty);
+                sb.Append("\",\"ts\":");
                 sb.Append(s.CreatedUnixSeconds);
                 sb.Append('}');
             }

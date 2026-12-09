@@ -16,6 +16,34 @@ namespace UndoLastAction
         private static bool IsTrackedDistrictArea(EntityManager em, Entity entity) =>
             em.HasComponent<District>(entity) || em.HasComponent<OverlayDistrict>(entity);
 
+        private static bool IsTrackedSurfaceOrLotArea(EntityManager em, Entity entity) =>
+            !em.HasComponent<MapTile>(entity) &&
+            !em.HasComponent<District>(entity) &&
+            !em.HasComponent<OverlayDistrict>(entity) &&
+            (em.HasComponent<Game.Areas.Surface>(entity) ||
+             em.HasComponent<Game.Areas.Lot>(entity) ||
+             em.HasComponent<Game.Areas.Extractor>(entity) ||
+             em.HasComponent<Game.Areas.Space>(entity));
+
+        private static bool IsTrackedManagedArea(EntityManager em, Entity entity) =>
+            IsTrackedDistrictArea(em, entity) || IsTrackedSurfaceOrLotArea(em, entity);
+
+        private static bool IsTrackedAreaForOptions(EntityManager em, Entity entity, in GlobalUndoTrackOptions opts, out bool isSurfaceOrLot)
+        {
+            if (IsTrackedDistrictArea(em, entity))
+            {
+                isSurfaceOrLot = false;
+                return opts.TrackAreaDistrict;
+            }
+            if (IsTrackedSurfaceOrLotArea(em, entity))
+            {
+                isSurfaceOrLot = true;
+                return opts.TrackSurfacesAndLots;
+            }
+            isSurfaceOrLot = false;
+            return false;
+        }
+
         private static Game.Areas.Node[] CopyAreaNodes(EntityManager em, Entity area)
         {
             if (!em.HasBuffer<Game.Areas.Node>(area))
@@ -111,7 +139,8 @@ namespace UndoLastAction
         private static void CaptureAreaDistrictPreApply(
             EntityManager em,
             EntityQuery tempQuery,
-            GlobalUndoTransaction tx)
+            GlobalUndoTransaction tx,
+            in GlobalUndoTrackOptions opts)
         {
             tx.PendingAreaModifyCandidates ??= new Dictionary<Entity, AreaDistrictChangeRecord>();
             tx.PendingAreaModifyCandidates.Clear();
@@ -137,16 +166,29 @@ namespace UndoLastAction
 
                     Entity orig = temp.m_Original;
                     if (orig == Entity.Null || !IsAlivePermanent(em, orig) ||
-                        !IsTrackedDistrictArea(em, orig) || !em.HasBuffer<Game.Areas.Node>(orig) ||
+                        !IsTrackedAreaForOptions(em, orig, in opts, out bool isSurfaceOrLot) ||
+                        !em.HasBuffer<Game.Areas.Node>(orig) ||
                         !em.HasComponent<PrefabRef>(orig))
                     {
                         continue;
                     }
 
                     bool isDelete = (temp.m_Flags & TempFlags.Delete) != 0;
+                    bool hasOwner = em.HasComponent<Owner>(orig);
+                    Entity ownerEntity = hasOwner ? em.GetComponentData<Owner>(orig).m_Owner : Entity.Null;
+
+                    // Owned Surface/Lot/Extractor/Space sub-areas belong to a parent building:
+                    // only track in-place vertex Modify, never Delete (parent demolition owns that).
+                    if (isDelete && isSurfaceOrLot && hasOwner)
+                    {
+                        continue;
+                    }
+
                     Entity prefab = em.GetComponentData<PrefabRef>(orig).m_Prefab;
                     int seed = em.HasComponent<PseudoRandomSeed>(orig) ? em.GetComponentData<PseudoRandomSeed>(orig).m_Seed : 0;
                     bool isOverlay = em.HasComponent<OverlayDistrict>(orig);
+                    bool hasSurfaceLayer = em.HasComponent<SurfaceLayerData>(orig);
+                    SurfaceLayer surfaceLayer = hasSurfaceLayer ? em.GetComponentData<SurfaceLayerData>(orig).m_Layer : default;
 
                     if (isDelete)
                     {
@@ -170,10 +212,15 @@ namespace UndoLastAction
                             Prefab = prefab,
                             Seed = seed,
                             IsOverlayDistrict = isOverlay,
+                            IsSurfaceOrLot = isSurfaceOrLot,
+                            HasSurfaceLayer = hasSurfaceLayer,
+                            SurfaceLayer = surfaceLayer,
+                            HasOwner = hasOwner,
+                            OwnerEntity = ownerEntity,
                             TargetNodes = nodes,
                             HasTargetLocalCache = hasLocalCache,
                             TargetLocalCache = localCache,
-                            Policies = CopyAreaPolicies(em, orig),
+                            Policies = isSurfaceOrLot ? null : CopyAreaPolicies(em, orig),
                         };
                     }
                     else
@@ -209,6 +256,11 @@ namespace UndoLastAction
                             Prefab = prefab,
                             Seed = seed,
                             IsOverlayDistrict = isOverlay,
+                            IsSurfaceOrLot = isSurfaceOrLot,
+                            HasSurfaceLayer = hasSurfaceLayer,
+                            SurfaceLayer = surfaceLayer,
+                            HasOwner = hasOwner,
+                            OwnerEntity = ownerEntity,
                             TargetNodes = nodes,
                             HasTargetLocalCache = hasLocalCache,
                             TargetLocalCache = localCache,
@@ -224,7 +276,7 @@ namespace UndoLastAction
             GlobalUndoTransaction tx,
             in GlobalUndoTrackOptions opts)
         {
-            if (!opts.TrackAreaDistrict)
+            if (!opts.TrackAreaDistrict && !opts.TrackSurfacesAndLots)
             {
                 tx.PendingAreaModifyCandidates?.Clear();
                 tx.PendingAreaDeleteCandidates?.Clear();
@@ -239,6 +291,10 @@ namespace UndoLastAction
                 {
                     Entity orig = kv.Key;
                     AreaDistrictChangeRecord rec = kv.Value;
+                    if (rec.IsSurfaceOrLot ? !opts.TrackSurfacesAndLots : !opts.TrackAreaDistrict)
+                    {
+                        continue;
+                    }
                     if (IsDeletedOrMissing(em, orig) && tx.RecordedAreaDistrictEntities.Add(orig))
                     {
                         rec.Mode = AreaDistrictChangeMode.Delete;
@@ -254,7 +310,9 @@ namespace UndoLastAction
                 {
                     Entity orig = kv.Key;
                     AreaDistrictChangeRecord rec = kv.Value;
-                    if (!IsAlivePermanent(em, orig) || !IsTrackedDistrictArea(em, orig) || !em.HasBuffer<Game.Areas.Node>(orig))
+                    if (!IsAlivePermanent(em, orig) ||
+                        !IsTrackedAreaForOptions(em, orig, in opts, out _) ||
+                        !em.HasBuffer<Game.Areas.Node>(orig))
                     {
                         continue;
                     }
@@ -299,8 +357,15 @@ namespace UndoLastAction
                 for (int i = 0; i < createdList.Count; i++)
                 {
                     Entity e = createdList[i];
-                    if (!IsAlivePermanent(em, e) || !IsTrackedDistrictArea(em, e) ||
+                    if (!IsAlivePermanent(em, e) ||
+                        !IsTrackedAreaForOptions(em, e, in opts, out bool isSurfaceOrLot) ||
                         !em.HasBuffer<Game.Areas.Node>(e) || !em.HasComponent<PrefabRef>(e))
+                    {
+                        continue;
+                    }
+
+                    // Never record owned sub-area creation here; parent building creation owns its SubAreas.
+                    if (isSurfaceOrLot && em.HasComponent<Owner>(e))
                     {
                         continue;
                     }
@@ -312,6 +377,8 @@ namespace UndoLastAction
 
                     Entity prefab = em.GetComponentData<PrefabRef>(e).m_Prefab;
                     int seed = em.HasComponent<PseudoRandomSeed>(e) ? em.GetComponentData<PseudoRandomSeed>(e).m_Seed : 0;
+                    bool hasSurfaceLayer = em.HasComponent<SurfaceLayerData>(e);
+                    SurfaceLayer surfaceLayer = hasSurfaceLayer ? em.GetComponentData<SurfaceLayerData>(e).m_Layer : default;
                     tx.AreaDistrictChanges.Add(new AreaDistrictChangeRecord
                     {
                         Mode = AreaDistrictChangeMode.Create,
@@ -319,6 +386,10 @@ namespace UndoLastAction
                         Prefab = prefab,
                         Seed = seed,
                         IsOverlayDistrict = em.HasComponent<OverlayDistrict>(e),
+                        IsSurfaceOrLot = isSurfaceOrLot,
+                        HasSurfaceLayer = hasSurfaceLayer,
+                        SurfaceLayer = surfaceLayer,
+                        ExpectedNodes = CopyAreaNodes(em, e),
                     });
                 }
             }

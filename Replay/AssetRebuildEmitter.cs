@@ -657,8 +657,13 @@ namespace UndoLastAction
         {
             emittedSubNets = false;
             int unitTotal = CountInlineBuildingUnitItems(building);
+            bool occupied = OccupiedBeforeRestore(building.Prefab, building.Position);
+            if (occupied)
+            {
+                snap.OccupiedSkippedCount++;
+            }
             bool rootValid = ValidObject(em, building.Prefab, building.Position, building.Rotation) &&
-                             !OccupiedBeforeRestore(building.Prefab, building.Position) &&
+                             !occupied &&
                              EmitBuildingRoot(em, ecb, snap, building, useTempMode);
             if (!rootValid)
             {

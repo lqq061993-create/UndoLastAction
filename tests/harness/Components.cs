@@ -482,6 +482,9 @@ namespace Game.Areas
     public struct OverlayDistrict : IComponentData { public uint m_OptionMask; }
     public struct MapTile : IComponentData { }
     public struct Surface : IComponentData { }
+    public struct Lot : IComponentData { }
+    public struct Extractor : IComponentData { public float m_ResourceAmount; }
+    public struct Space : IComponentData { }
 }
 
 namespace UnityEngine
@@ -881,6 +884,16 @@ namespace Game.Prefabs
     [Flags] public enum RoadFlags { None = 0, EnableZoning = 1 }
     public struct RoadData : IComponentData { public RoadFlags m_Flags; }
     public struct RouteData : IComponentData { }
+    public sealed class PrefabSystem
+    {
+        public readonly System.Collections.Generic.Dictionary<Entity, string> Names =
+            new System.Collections.Generic.Dictionary<Entity, string>();
+
+        public string GetPrefabName(Entity entity)
+        {
+            return Names.TryGetValue(entity, out string name) ? name : string.Empty;
+        }
+    }
     public struct TrafficConfigurationData : IComponentData
     {
         public Entity m_CarConnectionNotification;

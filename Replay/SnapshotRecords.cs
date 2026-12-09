@@ -239,6 +239,7 @@ namespace UndoLastAction
 
             public bool Truncated => Meta != null && Meta.Truncated;
             public bool HasOwnerTimeout => Meta != null && Meta.HasOwnerTimeout;
+            public int OccupiedSkippedCount => RawSnapshot is UndoSnapshot snapshot ? snapshot.OccupiedSkippedCount : 0;
         }
 
         private sealed class UndoSnapshot : IUndoSnapshotMeta
@@ -256,6 +257,7 @@ namespace UndoLastAction
             public UndoCategoryCounts NotCaptured;
             public int TotalCount;
             public int SkippedCount;
+            public int OccupiedSkippedCount;
             public bool HasOwnerTimeout;
             public IEnumerator<UndoOperation> Operations;
 

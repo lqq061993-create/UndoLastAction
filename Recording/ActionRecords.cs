@@ -49,7 +49,9 @@ namespace UndoLastAction
         public bool TrackTerrain;
         public bool TrackRelocate;
         public bool TrackAreaDistrict;
+        public bool TrackSurfacesAndLots;
         public bool TrackRoutes;
+        public bool UndoToastEnabled;
         public bool PreviewOverlayEnabled;
         public bool ExternalToolYielding;
         public string ExternalToolName;
@@ -63,6 +65,11 @@ namespace UndoLastAction
         public int TerrainMemoryKB;
         public int HistoryRevision;
         public string HistoryJson;
+        public int ToastSeq;
+        public bool ToastIsRedo;
+        public string ToastKind;
+        public string ToastLabel;
+        public string ToastSkipReason;
 
         public bool Equals(GlobalUndoUiState other) =>
             GlobalUndoEnabled == other.GlobalUndoEnabled &&
@@ -77,7 +84,9 @@ namespace UndoLastAction
             TrackTerrain == other.TrackTerrain &&
             TrackRelocate == other.TrackRelocate &&
             TrackAreaDistrict == other.TrackAreaDistrict &&
+            TrackSurfacesAndLots == other.TrackSurfacesAndLots &&
             TrackRoutes == other.TrackRoutes &&
+            UndoToastEnabled == other.UndoToastEnabled &&
             PreviewOverlayEnabled == other.PreviewOverlayEnabled &&
             ExternalToolYielding == other.ExternalToolYielding &&
             string.Equals(ExternalToolName, other.ExternalToolName, StringComparison.Ordinal) &&
@@ -90,7 +99,12 @@ namespace UndoLastAction
             RedoTopStepCount == other.RedoTopStepCount &&
             TerrainMemoryKB == other.TerrainMemoryKB &&
             HistoryRevision == other.HistoryRevision &&
-            string.Equals(HistoryJson, other.HistoryJson, StringComparison.Ordinal);
+            string.Equals(HistoryJson, other.HistoryJson, StringComparison.Ordinal) &&
+            ToastSeq == other.ToastSeq &&
+            ToastIsRedo == other.ToastIsRedo &&
+            string.Equals(ToastKind, other.ToastKind, StringComparison.Ordinal) &&
+            string.Equals(ToastLabel, other.ToastLabel, StringComparison.Ordinal) &&
+            string.Equals(ToastSkipReason, other.ToastSkipReason, StringComparison.Ordinal);
 
         public override bool Equals(object obj) => obj is GlobalUndoUiState other && Equals(other);
         public override int GetHashCode() => unchecked((HistoryRevision * 397) ^ HistoryDepth ^ (RedoHistoryDepth * 31) ^ (TerrainMemoryKB * 17));
@@ -104,6 +118,7 @@ namespace UndoLastAction
         public Entity Prefab;
         public bool HasOwner;
         public Entity OwnerEntity;
+        public bool IsServiceUpgrade;
     }
 
     internal struct InPlaceNetRecord
@@ -114,6 +129,8 @@ namespace UndoLastAction
         public Entity OwnerEntity;
         public bool HasUpgraded;
         public CompositionFlags UpgradedFlags;
+        public bool HasRoundabout;
+        public float RoundaboutRadius;
         public bool HasCustomColor;
         public ColorSet CustomColor;
         public bool HasElevation;
@@ -138,6 +155,8 @@ namespace UndoLastAction
         public float2 TargetNodeElevation;
         public bool TargetNodeHasUpgraded;
         public CompositionFlags TargetNodeUpgradedFlags;
+        public bool TargetNodeHasRoundabout;
+        public float TargetNodeRoundaboutRadius;
         public Entity TargetNodePrefab;
         public bool RequireSingleConnectedEdge;
 
@@ -216,6 +235,11 @@ namespace UndoLastAction
         public Entity Prefab;
         public int Seed;
         public bool IsOverlayDistrict;
+        public bool IsSurfaceOrLot;
+        public bool HasSurfaceLayer;
+        public SurfaceLayer SurfaceLayer;
+        public bool HasOwner;
+        public Entity OwnerEntity;
 
         public Game.Areas.Node[] TargetNodes;
         public Game.Areas.Node[] ExpectedNodes;
@@ -293,6 +317,7 @@ namespace UndoLastAction
         public bool TerrainEvicted;
         public bool HasRoadBuildReconciliation;
         public bool HasSemanticUpgradeOrReplace;
+        public string PrimaryLabel = string.Empty;
         public ActionBounds Bounds;
 
         // Per-frame transient maps while the stroke is open; cleared on Finalize().
@@ -318,6 +343,42 @@ namespace UndoLastAction
         public int InPlaceNetCount => InPlaceNetPatches.Count;
         public int RelocateCount => RelocatePatches.Count;
         public int AreaDistrictCount => AreaDistrictChanges.Count;
+        public int DistrictOnlyCount
+        {
+            get
+            {
+                int count = 0;
+                for (int i = 0; i < AreaDistrictChanges.Count; i++)
+                {
+                    if (!AreaDistrictChanges[i].IsSurfaceOrLot) count++;
+                }
+                return count;
+            }
+        }
+        public int SurfaceAreaCount
+        {
+            get
+            {
+                int count = 0;
+                for (int i = 0; i < AreaDistrictChanges.Count; i++)
+                {
+                    if (AreaDistrictChanges[i].IsSurfaceOrLot) count++;
+                }
+                return count;
+            }
+        }
+        public bool HasOnlyServiceUpgradeCreated
+        {
+            get
+            {
+                if (CreatedEntities.Count == 0) return false;
+                for (int i = 0; i < CreatedEntities.Count; i++)
+                {
+                    if (!CreatedEntities[i].IsServiceUpgrade) return false;
+                }
+                return true;
+            }
+        }
         public int RouteCount => RouteChanges.Count;
         public int ZoneBlockCount => ZoneChanges.Count;
         public int TerrainTileCount => TerrainPatch != null ? TerrainPatch.TileCount : 0;
@@ -396,12 +457,14 @@ namespace UndoLastAction
                 DeletedCount = DeletedCount,
                 InPlaceNetCount = InPlaceNetPatches.Count,
                 RelocateCount = RelocatePatches.Count,
-                AreaDistrictCount = AreaDistrictChanges.Count,
+                AreaDistrictCount = DistrictOnlyCount,
+                SurfaceAreaCount = SurfaceAreaCount,
                 RouteCount = RouteChanges.Count,
                 ZoneBlockCount = ZoneChanges.Count,
                 TerrainTileCount = TerrainTileCount,
                 TerrainEvicted = TerrainEvicted,
                 HasBounds = Bounds.HasBounds,
+                PrimaryLabel = PrimaryLabel ?? string.Empty,
                 CreatedUnixSeconds = CreatedUnixSeconds,
             };
         }

@@ -29,13 +29,25 @@ namespace UndoLastAction
                     case AreaDistrictChangeMode.Modify:
                     {
                         Entity target = remaps.Resolve(em, rec.Entity, rec.Prefab);
-                        if (!IsAlivePermanent(em, target) || !IsTrackedDistrictArea(em, target) ||
+                        if (!IsAlivePermanent(em, target) || !IsTrackedManagedArea(em, target) ||
                             !em.HasBuffer<Game.Areas.Node>(target) || !em.HasComponent<PrefabRef>(target) ||
                             em.GetComponentData<PrefabRef>(target).m_Prefab != rec.Prefab ||
                             rec.TargetNodes == null || rec.TargetNodes.Length < 3)
                         {
                             skipped++;
                             continue;
+                        }
+
+                        if (rec.HasOwner)
+                        {
+                            Entity resolvedOwner = remaps.Resolve(em, rec.OwnerEntity, Entity.Null);
+                            if (!em.HasComponent<Owner>(target) ||
+                                !IsAlivePermanent(em, resolvedOwner) ||
+                                em.GetComponentData<Owner>(target).m_Owner != resolvedOwner)
+                            {
+                                skipped++;
+                                continue;
+                            }
                         }
 
                         Game.Areas.Node[] liveNodes = CopyAreaNodes(em, target);
@@ -80,6 +92,11 @@ namespace UndoLastAction
                                 Prefab = rec.Prefab,
                                 Seed = rec.Seed,
                                 IsOverlayDistrict = rec.IsOverlayDistrict,
+                                IsSurfaceOrLot = rec.IsSurfaceOrLot,
+                                HasSurfaceLayer = rec.HasSurfaceLayer,
+                                SurfaceLayer = rec.SurfaceLayer,
+                                HasOwner = rec.HasOwner,
+                                OwnerEntity = rec.HasOwner ? remaps.Resolve(em, rec.OwnerEntity, Entity.Null) : Entity.Null,
                                 TargetNodes = rec.ExpectedNodes,
                                 ExpectedNodes = rec.TargetNodes,
                                 HasTargetLocalCache = rec.HasExpectedLocalCache,
@@ -96,7 +113,8 @@ namespace UndoLastAction
                     case AreaDistrictChangeMode.Create:
                     {
                         Entity target = remaps.Resolve(em, rec.Entity, rec.Prefab);
-                        if (!IsAlivePermanent(em, target) || !IsTrackedDistrictArea(em, target) ||
+                        if (!IsAlivePermanent(em, target) || !IsTrackedManagedArea(em, target) ||
+                            (rec.IsSurfaceOrLot && em.HasComponent<Owner>(target)) ||
                             !em.HasBuffer<Game.Areas.Node>(target) || !em.HasComponent<PrefabRef>(target) ||
                             em.GetComponentData<PrefabRef>(target).m_Prefab != rec.Prefab)
                         {
@@ -108,10 +126,14 @@ namespace UndoLastAction
                         {
                             Game.Areas.Node[] liveNodes = CopyAreaNodes(em, target);
                             bool hasCache = TryCopyLocalNodeCache(em, target, out LocalNodeCache[] liveCache);
-                            Policy[] policies = CopyAreaPolicies(em, target);
+                            Policy[] policies = rec.IsSurfaceOrLot ? null : CopyAreaPolicies(em, target);
                             int seed = em.HasComponent<PseudoRandomSeed>(target)
                                 ? em.GetComponentData<PseudoRandomSeed>(target).m_Seed
                                 : rec.Seed;
+                            bool hasSurfaceLayer = em.HasComponent<SurfaceLayerData>(target);
+                            SurfaceLayer surfaceLayer = hasSurfaceLayer
+                                ? em.GetComponentData<SurfaceLayerData>(target).m_Layer
+                                : rec.SurfaceLayer;
                             if (liveNodes != null && liveNodes.Length >= 3)
                             {
                                 inverseTx.AreaDistrictChanges.Add(new AreaDistrictChangeRecord
@@ -121,6 +143,9 @@ namespace UndoLastAction
                                     Prefab = rec.Prefab,
                                     Seed = seed,
                                     IsOverlayDistrict = rec.IsOverlayDistrict,
+                                    IsSurfaceOrLot = rec.IsSurfaceOrLot,
+                                    HasSurfaceLayer = hasSurfaceLayer || rec.HasSurfaceLayer,
+                                    SurfaceLayer = surfaceLayer,
                                     TargetNodes = liveNodes,
                                     HasTargetLocalCache = hasCache,
                                     TargetLocalCache = liveCache,
@@ -151,6 +176,10 @@ namespace UndoLastAction
                             m_Flags = CreationFlags.Permanent,
                             m_RandomSeed = rec.Seed,
                         });
+                        if (rec.HasSurfaceLayer)
+                        {
+                            ecb.AddComponent(carrier, new SurfaceLayerData(rec.SurfaceLayer));
+                        }
                         DynamicBuffer<Game.Areas.Node> nodes = ecb.AddBuffer<Game.Areas.Node>(carrier);
                         for (int n = 0; n < rec.TargetNodes.Length; n++)
                         {
@@ -170,6 +199,10 @@ namespace UndoLastAction
                                 Prefab = rec.Prefab,
                                 Seed = rec.Seed,
                                 IsOverlayDistrict = rec.IsOverlayDistrict,
+                                IsSurfaceOrLot = rec.IsSurfaceOrLot,
+                                HasSurfaceLayer = rec.HasSurfaceLayer,
+                                SurfaceLayer = rec.SurfaceLayer,
+                                ExpectedNodes = rec.TargetNodes,
                             });
                         }
 

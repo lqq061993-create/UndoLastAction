@@ -102,10 +102,12 @@ namespace UndoLastAction
                 case GlobalUndoActionKind.BulkDelete:
                     return new Color(0.97f, 0.44f, 0.44f, 0.92f);
                 case GlobalUndoActionKind.UpgradeReplace:
+                case GlobalUndoActionKind.ServiceUpgrade:
                 case GlobalUndoActionKind.Relocate:
                     return new Color(0.98f, 0.57f, 0.24f, 0.92f);
                 case GlobalUndoActionKind.Zone:
                 case GlobalUndoActionKind.Terrain:
+                case GlobalUndoActionKind.SurfaceArea:
                     return new Color(0.29f, 0.87f, 0.50f, 0.92f);
                 case GlobalUndoActionKind.District:
                 case GlobalUndoActionKind.Route:

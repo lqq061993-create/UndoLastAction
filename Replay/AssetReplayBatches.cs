@@ -607,10 +607,17 @@ namespace UndoLastAction
                             }
                             break;
                         case UndoOperationKind.Building:
+                        {
+                            bool occupied = OccupiedBeforeRestore(op.Building.Prefab, op.Building.Position);
+                            if (occupied)
+                            {
+                                snap.OccupiedSkippedCount++;
+                            }
                             valid = ValidObject(em, op.Building.Prefab, op.Building.Position, op.Building.Rotation) &&
-                                    !OccupiedBeforeRestore(op.Building.Prefab, op.Building.Position) &&
+                                    !occupied &&
                                     EmitBuildingRoot(em, ecb, snap, op.Building);
                             break;
+                        }
                         case UndoOperationKind.Upgrade:
                             valid = ValidObject(em, op.Upgrade.Prefab, op.Upgrade.Position, op.Upgrade.Rotation);
                             if (valid) EmitUpgrade(em, ecb, op.Upgrade, owner);

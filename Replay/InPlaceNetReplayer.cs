@@ -325,6 +325,8 @@ namespace UndoLastAction
                         inverseBefore.TargetNodeElevation = inverseMoveNodeBefore.Elevation;
                         inverseBefore.TargetNodeHasUpgraded = inverseMoveNodeBefore.HasUpgraded;
                         inverseBefore.TargetNodeUpgradedFlags = inverseMoveNodeBefore.UpgradedFlags;
+                        inverseBefore.TargetNodeHasRoundabout = inverseMoveNodeBefore.HasRoundabout;
+                        inverseBefore.TargetNodeRoundaboutRadius = inverseMoveNodeBefore.RoundaboutRadius;
                         inverseBefore.TargetNodePrefab = inverseMoveNodeBefore.Prefab;
                         inverseBefore.RequireSingleConnectedEdge = rec.RequireSingleConnectedEdge;
                     }
@@ -355,6 +357,8 @@ namespace UndoLastAction
                             OwnerEntity = inverseMoveNodeBefore.OwnerEntity,
                             HasUpgraded = rec.TargetNodeHasUpgraded,
                             UpgradedFlags = rec.TargetNodeUpgradedFlags,
+                            HasRoundabout = rec.TargetNodeHasRoundabout,
+                            RoundaboutRadius = rec.TargetNodeRoundaboutRadius,
                             HasElevation = rec.TargetNodeHasElevation,
                             Elevation = rec.TargetNodeElevation,
                             IsNode = true,
@@ -371,6 +375,7 @@ namespace UndoLastAction
                 }
 
                 SyncOptionalComponent(em, ecb, e, rec.HasUpgraded, new Upgraded { m_Flags = rec.UpgradedFlags });
+                SyncOptionalComponent(em, ecb, e, rec.HasRoundabout, new Roundabout { m_Radius = rec.RoundaboutRadius });
                 SyncOptionalComponent(em, ecb, e, rec.HasCustomColor, new NetCustomColorVariation { m_ColorSet = rec.CustomColor });
                 SyncOptionalComponent(em, ecb, e, rec.HasElevation, new NetElevation { m_Elevation = rec.Elevation });
 
@@ -488,6 +493,7 @@ namespace UndoLastAction
                 ecb.SetComponent(moveNode, new PrefabRef { m_Prefab = rec.TargetNodePrefab });
             }
             SyncOptionalComponent(em, ecb, moveNode, rec.TargetNodeHasUpgraded, new Upgraded { m_Flags = rec.TargetNodeUpgradedFlags });
+            SyncOptionalComponent(em, ecb, moveNode, rec.TargetNodeHasRoundabout, new Roundabout { m_Radius = rec.TargetNodeRoundaboutRadius });
             SyncOptionalComponent(em, ecb, moveNode, rec.TargetNodeHasElevation, new NetElevation { m_Elevation = rec.TargetNodeElevation });
             toUpdate.Add(moveNode);
             return true;

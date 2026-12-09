@@ -48,8 +48,15 @@ namespace UndoLastAction
         private ValueBinding<bool> m_GlobalUndoTrackTerrainBinding;
         private ValueBinding<bool> m_GlobalUndoTrackRelocateBinding;
         private ValueBinding<bool> m_GlobalUndoTrackAreaDistrictBinding;
+        private ValueBinding<bool> m_GlobalUndoTrackSurfacesBinding;
         private ValueBinding<bool> m_GlobalUndoTrackRoutesBinding;
+        private ValueBinding<bool> m_OptUndoToastBinding;
         private ValueBinding<bool> m_GlobalUndoPreviewOverlayBinding;
+        private ValueBinding<int> m_UndoToastSeqBinding;
+        private ValueBinding<bool> m_UndoToastIsRedoBinding;
+        private ValueBinding<string> m_UndoToastKindBinding;
+        private ValueBinding<string> m_UndoToastLabelBinding;
+        private ValueBinding<string> m_UndoToastSkipReasonBinding;
         private ValueBinding<int> m_GlobalUndoTerrainMemKbBinding;
         private ValueBinding<bool> m_GlobalUndoYieldingBinding;
         private ValueBinding<string> m_GlobalUndoYieldingToolBinding;
@@ -110,8 +117,15 @@ namespace UndoLastAction
             AddBinding(m_GlobalUndoTrackTerrainBinding = new ValueBinding<bool>(Group, "globalUndoTrackTerrain", true));
             AddBinding(m_GlobalUndoTrackRelocateBinding = new ValueBinding<bool>(Group, "globalUndoTrackRelocate", true));
             AddBinding(m_GlobalUndoTrackAreaDistrictBinding = new ValueBinding<bool>(Group, "globalUndoTrackAreaDistrict", true));
+            AddBinding(m_GlobalUndoTrackSurfacesBinding = new ValueBinding<bool>(Group, "globalUndoTrackSurfacesAndLots", true));
             AddBinding(m_GlobalUndoTrackRoutesBinding = new ValueBinding<bool>(Group, "globalUndoTrackRoutes", true));
+            AddBinding(m_OptUndoToastBinding = new ValueBinding<bool>(Group, "optUndoToast", true));
             AddBinding(m_GlobalUndoPreviewOverlayBinding = new ValueBinding<bool>(Group, "globalUndoPreviewOverlay", false));
+            AddBinding(m_UndoToastSeqBinding = new ValueBinding<int>(Group, "undoToastSeq", 0));
+            AddBinding(m_UndoToastIsRedoBinding = new ValueBinding<bool>(Group, "undoToastIsRedo", false));
+            AddBinding(m_UndoToastKindBinding = new ValueBinding<string>(Group, "undoToastKind", "none"));
+            AddBinding(m_UndoToastLabelBinding = new ValueBinding<string>(Group, "undoToastLabel", string.Empty));
+            AddBinding(m_UndoToastSkipReasonBinding = new ValueBinding<string>(Group, "undoToastSkipReason", string.Empty));
             AddBinding(m_GlobalUndoTerrainMemKbBinding = new ValueBinding<int>(Group, "globalUndoTerrainMemKB", 0));
             AddBinding(m_GlobalUndoYieldingBinding = new ValueBinding<bool>(Group, "globalUndoYielding", false));
             AddBinding(m_GlobalUndoYieldingToolBinding = new ValueBinding<string>(Group, "globalUndoYieldingTool", string.Empty));
@@ -218,8 +232,15 @@ namespace UndoLastAction
             m_GlobalUndoTrackTerrainBinding.Update(!canUse || globalUndoUi.TrackTerrain);
             m_GlobalUndoTrackRelocateBinding.Update(!canUse || globalUndoUi.TrackRelocate);
             m_GlobalUndoTrackAreaDistrictBinding.Update(!canUse || globalUndoUi.TrackAreaDistrict);
+            m_GlobalUndoTrackSurfacesBinding.Update(!canUse || globalUndoUi.TrackSurfacesAndLots);
             m_GlobalUndoTrackRoutesBinding.Update(!canUse || globalUndoUi.TrackRoutes);
+            m_OptUndoToastBinding.Update(!canUse || globalUndoUi.UndoToastEnabled);
             m_GlobalUndoPreviewOverlayBinding.Update(canUse && globalUndoUi.PreviewOverlayEnabled);
+            m_UndoToastSeqBinding.Update(canUse ? globalUndoUi.ToastSeq : 0);
+            m_UndoToastIsRedoBinding.Update(canUse && globalUndoUi.ToastIsRedo);
+            m_UndoToastKindBinding.Update(canUse ? (globalUndoUi.ToastKind ?? "none") : "none");
+            m_UndoToastLabelBinding.Update(canUse ? (globalUndoUi.ToastLabel ?? string.Empty) : string.Empty);
+            m_UndoToastSkipReasonBinding.Update(canUse ? (globalUndoUi.ToastSkipReason ?? string.Empty) : string.Empty);
             m_GlobalUndoTerrainMemKbBinding.Update(canUse ? globalUndoUi.TerrainMemoryKB : 0);
             m_GlobalUndoYieldingBinding.Update(canUse && globalUndoUi.ExternalToolYielding);
             m_GlobalUndoYieldingToolBinding.Update(canUse ? (globalUndoUi.ExternalToolName ?? string.Empty) : string.Empty);
@@ -277,7 +298,9 @@ namespace UndoLastAction
                 case "undoTrackTerrain": settings.UndoTrackTerrain = value; break;
                 case "undoTrackRelocate": settings.UndoTrackRelocate = value; break;
                 case "undoTrackAreaDistrict": settings.UndoTrackAreaDistrict = value; break;
+                case "undoTrackSurfacesAndLots": settings.UndoTrackSurfacesAndLots = value; break;
                 case "undoTrackRoutes": settings.UndoTrackRoutes = value; break;
+                case "enableUndoToast": settings.EnableUndoToast = value; break;
                 case "enableHistoryPreviewOverlay":
                     settings.EnableHistoryPreviewOverlay = value;
                     if (!value) Mod.Replay?.SetHoveredHistoryStep(-1);

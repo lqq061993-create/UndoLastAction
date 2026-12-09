@@ -21,6 +21,7 @@ namespace UndoLastAction
         internal readonly GlobalUndoManager History = new GlobalUndoManager();
         internal readonly SnapshotReplay Snapshots = new SnapshotReplay();
         internal ToolSystem Tools { get; private set; }
+        internal Game.Prefabs.PrefabSystem Prefabs { get; private set; }
         private ToolOutputBarrier m_Barrier;
         private EntityQuery m_Carriers;
         private EntityQuery m_TempCarriers;
@@ -71,6 +72,7 @@ namespace UndoLastAction
         {
             base.OnCreate();
             Tools = World.GetOrCreateSystemManaged<ToolSystem>();
+            Prefabs = World.GetExistingSystemManaged<Game.Prefabs.PrefabSystem>();
             m_Refresh = new ConnectionRefreshCoordinator(World);
             m_Cleanup = new OrphanCarrierCleanup();
             if (Compatibility.CanReplay)

@@ -42,6 +42,8 @@ function formatKindLabel(kind: string, t: (id: string, fallback: string) => stri
             return t("UndoLastAction.GlobalUndoKindBuild", "Build");
         case "upgrade":
             return t("UndoLastAction.GlobalUndoKindUpgrade", "Upgrade / Replace");
+        case "service_upgrade":
+            return t("UndoLastAction.GlobalUndoKindServiceUpgrade", "Building Upgrade");
         case "zone":
             return t("UndoLastAction.GlobalUndoKindZone", "Zoning");
         case "terrain":
@@ -50,6 +52,8 @@ function formatKindLabel(kind: string, t: (id: string, fallback: string) => stri
             return t("UndoLastAction.GlobalUndoKindRelocate", "Relocate");
         case "district":
             return t("UndoLastAction.GlobalUndoKindDistrict", "District / Area");
+        case "surface":
+            return t("UndoLastAction.GlobalUndoKindSurface", "Surface / Lot");
         case "route":
             return t("UndoLastAction.GlobalUndoKindRoute", "Transport Route");
         case "mixed":
@@ -59,6 +63,35 @@ function formatKindLabel(kind: string, t: (id: string, fallback: string) => stri
     }
 }
 
+function formatSkipReasons(raw: string, t: (id: string, fallback: string) => string): string {
+    if (!raw) {
+        return "";
+    }
+    const items = raw.split(";").filter(Boolean);
+    const out: string[] = [];
+    for (let i = 0; i < items.length; i++) {
+        const [code, countStr] = items[i].split(":");
+        const n = countStr || "1";
+        switch (code) {
+            case "missing_stop":
+                out.push(t("UndoLastAction.SkipReasonMissingStop", "Missing stops ({0})").replace("{0}", n));
+                break;
+            case "road_conflict":
+                out.push(t("UndoLastAction.SkipReasonRoadConflict", "Road changed ({0})").replace("{0}", n));
+                break;
+            case "moved_target":
+                out.push(t("UndoLastAction.SkipReasonMovedTarget", "Target changed ({0})").replace("{0}", n));
+                break;
+            case "occupied_lot":
+                out.push(t("UndoLastAction.SkipReasonOccupiedLot", "Lot occupied ({0})").replace("{0}", n));
+                break;
+            default:
+                break;
+        }
+    }
+    return out.join(" · ");
+}
+
 function formatEntryDetail(entry: GlobalUndoHistoryEntry, t: (id: string, fallback: string) => string): string {
     const parts: string[] = [];
     const entityCount =
@@ -66,7 +99,8 @@ function formatEntryDetail(entry: GlobalUndoHistoryEntry, t: (id: string, fallba
         (entry.deleted || 0) +
         (entry.inPlace || 0) +
         (entry.relocates || 0) +
-        (entry.districts || 0);
+        (entry.districts || 0) +
+        (entry.surfaces || 0);
     if (entityCount > 0) {
         parts.push(`${entityCount} ${t("UndoLastAction.GlobalUndoItemsUnit", "items")}`);
     }
@@ -205,10 +239,36 @@ export function GlobalUndoOverlay(): JSX.Element | null {
     const t = (id: string, fallback: string): string => translate(id, fallback) ?? fallback;
     const isZh = t("UndoLastAction.UndoBtn", "Undo") !== "Undo";
     const isPaused = undo.busy && !undo.inProgress;
+    const isCleanSuccessNotice =
+        undo.finishedNotice === "UndoSubmitted" || undo.finishedNotice === "RedoSubmitted";
+    const [visibleToastSeq, setVisibleToastSeq] = React.useState<number>(0);
+
+    React.useEffect(() => {
+        if (!canUse || !globalUndo.undoToastEnabled || globalUndo.panelOpen || globalUndo.toastSeq <= 0) {
+            return;
+        }
+        setVisibleToastSeq(globalUndo.toastSeq);
+        const durationMs = globalUndo.toastSkipReason ? 2800 : 1800;
+        const timer = window.setTimeout(() => {
+            setVisibleToastSeq((prev) => (prev === globalUndo.toastSeq ? 0 : prev));
+        }, durationMs);
+        return () => window.clearTimeout(timer);
+    }, [canUse, globalUndo.undoToastEnabled, globalUndo.panelOpen, globalUndo.toastSeq, globalUndo.toastSkipReason]);
+
+    const showCompactToast =
+        canUse &&
+        !globalUndo.panelOpen &&
+        !undo.inProgress &&
+        !isPaused &&
+        globalUndo.undoToastEnabled &&
+        visibleToastSeq > 0 &&
+        visibleToastSeq === globalUndo.toastSeq &&
+        (!undo.finishedNotice || isCleanSuccessNotice);
+
     const showStandaloneFloating =
         canUse &&
         !globalUndo.panelOpen &&
-        (undo.inProgress || isPaused || !!undo.finishedNotice);
+        (undo.inProgress || isPaused || (!!undo.finishedNotice && !(globalUndo.undoToastEnabled && isCleanSuccessNotice)));
 
     React.useEffect(() => {
         if (!canUse) return;
@@ -268,20 +328,21 @@ export function GlobalUndoOverlay(): JSX.Element | null {
     }, [canUse, globalUndo.panelOpen]);
 
     React.useEffect(() => {
-        if (!showStandaloneFloating || undo.inProgress || isPaused || undo.finishedNotice !== "UndoSubmitted") {
+        if (!canUse || undo.inProgress || isPaused || !isCleanSuccessNotice) {
             return;
         }
+        const delayMs = !globalUndo.panelOpen && globalUndo.undoToastEnabled ? 2000 : 3500;
         const timer = window.setTimeout(() => {
             dismissUndoNotice();
-        }, 3500);
+        }, delayMs);
         return () => window.clearTimeout(timer);
-    }, [showStandaloneFloating, undo.inProgress, isPaused, undo.finishedNotice]);
+    }, [canUse, globalUndo.panelOpen, globalUndo.undoToastEnabled, undo.inProgress, isPaused, isCleanSuccessNotice]);
 
     if (!canUse) {
         return null;
     }
 
-    if (!globalUndo.panelOpen && !showStandaloneFloating) {
+    if (!globalUndo.panelOpen && !showStandaloneFloating && !showCompactToast) {
         return null;
     }
 
@@ -329,6 +390,12 @@ export function GlobalUndoOverlay(): JSX.Element | null {
             raw: globalUndo.trackAreaDistrict,
         },
         {
+            key: "undoTrackSurfacesAndLots",
+            label: t("UndoLastAction.GlobalUndoTrackSurfacesAndLots", "Surface"),
+            enabled: globalUndo.enabled && globalUndo.trackSurfacesAndLots,
+            raw: globalUndo.trackSurfacesAndLots,
+        },
+        {
             key: "undoTrackRoutes",
             label: t("UndoLastAction.GlobalUndoTrackRoutes", "Route"),
             enabled: globalUndo.enabled && globalUndo.trackRoutes,
@@ -336,7 +403,13 @@ export function GlobalUndoOverlay(): JSX.Element | null {
         },
     ];
 
-    const finishedSummary = formatUndoFinishedSummary(undo, t);
+    const skipReasonText = formatSkipReasons(globalUndo.toastSkipReason, t);
+    const baseFinishedSummary = formatUndoFinishedSummary(undo, t);
+    const finishedSummary = skipReasonText
+        ? baseFinishedSummary
+            ? `${baseFinishedSummary} · ${skipReasonText}`
+            : skipReasonText
+        : baseFinishedSummary;
 
     const enableRemainingCategories = () => {
         if (undo.counts.buildings > 0) setOption("undoBuildings", true);
@@ -568,6 +641,7 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                                     <div className={styles.historyInfo}>
                                                         <span className={styles.historyKindText}>
                                                             {formatKindLabel(entry.kind, t)}
+                                                            {entry.label ? ` · ${entry.label}` : ""}
                                                         </span>
                                                         <span className={styles.historyMetaText}>
                                                             {formatEntryDetail(entry, t)}
@@ -664,6 +738,27 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                 {globalUndo.redoEnabled ? "Ctrl+Z / Ctrl+Y" : "Ctrl+Z"}
                             </span>
                         </div>
+                    </div>
+                </div>
+            )}
+
+            {showCompactToast && (
+                <div className={styles.toastHost}>
+                    <div className={styles.toastPill}>
+                        <img src={GLOW_ICON} className={styles.toastIcon} alt="" />
+                        <span className={styles.toastPrefix}>
+                            {globalUndo.toastIsRedo
+                                ? t("UndoLastAction.ToastRedone", "Redone")
+                                : t("UndoLastAction.ToastUndone", "Undone")}
+                            :
+                        </span>
+                        <span className={styles.toastText}>
+                            {formatKindLabel(globalUndo.toastKind, t)}
+                            {globalUndo.toastLabel ? ` · ${globalUndo.toastLabel}` : ""}
+                        </span>
+                        {skipReasonText && (
+                            <span className={styles.toastSkipTag}>{skipReasonText}</span>
+                        )}
                     </div>
                 </div>
             )}

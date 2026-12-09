@@ -93,5 +93,15 @@ namespace UndoLastAction
             s_AppliedLanguage = settings.Language;
             s_LocalizationManager.ReloadActiveLocale();
         }
+
+        internal static string ResolveLocalizedEntry(string entryId)
+        {
+            if (string.IsNullOrEmpty(entryId) || s_LocalizationManager?.activeDictionary == null)
+            {
+                return null;
+            }
+
+            return s_LocalizationManager.activeDictionary.TryGetValue(entryId, out string value) ? value : null;
+        }
     }
 }
