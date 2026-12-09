@@ -1,30 +1,17 @@
-using System;
 using System.Collections.Generic;
 using Colossal.Collections;
 using Colossal.Mathematics;
-using Game;
-using Game.Areas;
-using Game.Buildings;
 using Game.Common;
-using Game.Creatures;
 using Game.Net;
 using Game.Objects;
-using Game.Prefabs;
-using Game.Rendering;
 using Game.Simulation;
 using Game.Tools;
-using Game.Vehicles;
-using Game.Zones;
-using ZoneCell = Game.Zones.Cell;
 using Unity.Collections;
 using Unity.Entities;
 using Unity.Jobs;
 using Unity.Mathematics;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
-using NetElevation = Game.Net.Elevation;
-using NetNode = Game.Net.Node;
-using GameObject = Game.Objects.Object;
 
 namespace UndoLastAction
 {
@@ -50,6 +37,10 @@ namespace UndoLastAction
             }
         }
 
+        /// <summary>
+        /// Writes captured pre-stroke 64x64 heightmap tiles back into <see cref="TerrainSystem.heightmap"/>,
+        /// triggers water/minmax/cascade/CPU-readback synchronization, and refreshes overlapping nets &amp; objects.
+        /// </summary>
         private static void ExecuteTerrainRestorePhase(
             EntityManager em,
             EntityCommandBuffer ecb,
@@ -78,7 +69,8 @@ namespace UndoLastAction
                 readerAcquired = true;
                 if (!hData.isCreated ||
                     hData.resolution.x != patch.ResolutionX ||
-                    hData.resolution.z != patch.ResolutionZ)
+                    hData.resolution.z != patch.ResolutionZ ||
+                    hData.heights.Length < hData.resolution.x * hData.resolution.z)
                 {
                     skipped = patch.TileCount;
                     return;
@@ -103,6 +95,7 @@ namespace UndoLastAction
             }
 
             Texture heightmap = terrainSystem.heightmap;
+            int uploadedBatches = 0;
             for (int i = 0; i < batches.Count; i++)
             {
                 TerrainCopyBatch batch = batches[i];
@@ -121,6 +114,7 @@ namespace UndoLastAction
                     tempTex.SetPixelData(batch.Pixels, 0, 0);
                     tempTex.Apply(updateMipmaps: false, makeNoLongerReadable: true);
                     Graphics.CopyTexture(tempTex, 0, 0, 0, 0, batch.Width, batch.Height, heightmap, 0, 0, batch.DstX, batch.DstY);
+                    uploadedBatches++;
                 }
                 finally
                 {
@@ -131,6 +125,12 @@ namespace UndoLastAction
                 }
             }
 
+            if (uploadedBatches == 0)
+            {
+                skipped = patch.TileCount;
+                return;
+            }
+
             const float boundsPad = 8f;
             Bounds2 worldBounds = patch.HasBounds
                 ? new Bounds2(
@@ -139,72 +139,76 @@ namespace UndoLastAction
                 : new Bounds2(new float2(-100f, -100f), new float2(100f, 100f));
 
             waterSystem?.TerrainWillChangeFromBrush(worldBounds);
+            terrainSystem.UpdateMinMax(default(Game.Tools.Brush), worldBounds);
             Bounds2 areaCopy = worldBounds;
             terrainSystem.OnAreaChanged(in areaCopy);
-            // In normal gameplay, OnAreaChanged schedules UpdateCascades -> RenderCascades which copies
-            // m_Heightmap into m_HeightmapCascade for the dirty viewport and then calls TriggerAsyncChange()
-            // with the tight m_LastWrite rect. Only invoke TriggerAsyncChange() directly when cascades are frozen.
-            if (GlobalUndoPolicy.ShouldTriggerTerrainAsyncChangeDirectly(terrainSystem.freezeCascadeUpdates))
-            {
-                terrainSystem.TriggerAsyncChange();
-            }
+            // TriggerAsyncChange guarantees CPU m_CPUHeights readback even when cascades are frozen or idle.
+            terrainSystem.TriggerAsyncChange();
 
-            // Mark overlapping static objects & networks as Updated so they conform to restored ground height.
             if (patch.HasBounds)
             {
-                var affected = new HashSet<Entity>();
-                const float margin = 16f;
-                float minX = patch.BoundsMinX - margin;
-                float maxX = patch.BoundsMaxX + margin;
-                float minZ = patch.BoundsMinZ - margin;
-                float maxZ = patch.BoundsMaxZ + margin;
-
-                if (netSearch != null)
-                {
-                    bool acquired = false;
-                    try
-                    {
-                        var tree = netSearch.GetNetSearchTree(true, out JobHandle deps);
-                        acquired = true;
-                        deps.Complete();
-                        var iter = new TerrainOverlapCollector { MinX = minX, MaxX = maxX, MinZ = minZ, MaxZ = maxZ, Results = affected };
-                        tree.Iterate(ref iter);
-                    }
-                    finally
-                    {
-                        if (acquired) netSearch.AddNetSearchTreeReader(default(JobHandle));
-                    }
-                }
-
-                if (objSearch != null)
-                {
-                    bool acquired = false;
-                    try
-                    {
-                        var tree = objSearch.GetStaticSearchTree(true, out JobHandle deps);
-                        acquired = true;
-                        deps.Complete();
-                        var iter = new TerrainOverlapCollector { MinX = minX, MaxX = maxX, MinZ = minZ, MaxZ = maxZ, Results = affected };
-                        tree.Iterate(ref iter);
-                    }
-                    finally
-                    {
-                        if (acquired) objSearch.AddStaticSearchTreeReader(default(JobHandle));
-                    }
-                }
-
-                foreach (Entity ent in affected)
-                {
-                    if (ent != Entity.Null && em.Exists(ent) &&
-                        !em.HasComponent<Deleted>(ent) && !em.HasComponent<Temp>(ent) && !em.HasComponent<Updated>(ent))
-                    {
-                        ecb.AddComponent<Updated>(ent);
-                    }
-                }
+                MarkTerrainOverlapsUpdated(em, ecb, objSearch, netSearch, patch);
             }
 
             restored = patch.TileCount;
         }
-    }
 
+        private static void MarkTerrainOverlapsUpdated(
+            EntityManager em,
+            EntityCommandBuffer ecb,
+            Game.Objects.SearchSystem objSearch,
+            Game.Net.SearchSystem netSearch,
+            TerrainPatchData patch)
+        {
+            var affected = new HashSet<Entity>();
+            const float margin = 16f;
+            float minX = patch.BoundsMinX - margin;
+            float maxX = patch.BoundsMaxX + margin;
+            float minZ = patch.BoundsMinZ - margin;
+            float maxZ = patch.BoundsMaxZ + margin;
+
+            if (netSearch != null)
+            {
+                bool acquired = false;
+                try
+                {
+                    var tree = netSearch.GetNetSearchTree(true, out JobHandle deps);
+                    acquired = true;
+                    deps.Complete();
+                    var iter = new TerrainOverlapCollector { MinX = minX, MaxX = maxX, MinZ = minZ, MaxZ = maxZ, Results = affected };
+                    tree.Iterate(ref iter);
+                }
+                finally
+                {
+                    if (acquired) netSearch.AddNetSearchTreeReader(default(JobHandle));
+                }
+            }
+
+            if (objSearch != null)
+            {
+                bool acquired = false;
+                try
+                {
+                    var tree = objSearch.GetStaticSearchTree(true, out JobHandle deps);
+                    acquired = true;
+                    deps.Complete();
+                    var iter = new TerrainOverlapCollector { MinX = minX, MaxX = maxX, MinZ = minZ, MaxZ = maxZ, Results = affected };
+                    tree.Iterate(ref iter);
+                }
+                finally
+                {
+                    if (acquired) objSearch.AddStaticSearchTreeReader(default(JobHandle));
+                }
+            }
+
+            foreach (Entity ent in affected)
+            {
+                if (ent != Entity.Null && em.Exists(ent) &&
+                    !em.HasComponent<Deleted>(ent) && !em.HasComponent<Temp>(ent) && !em.HasComponent<Updated>(ent))
+                {
+                    ecb.AddComponent<Updated>(ent);
+                }
+            }
+        }
+    }
 }

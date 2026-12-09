@@ -296,8 +296,13 @@ namespace Game.Prefabs
         public CompositionFlags m_Upgrades;
     }
 
-    public enum TerraformingTarget : int { None = 0, Height = 1 }
-    public struct TerraformingData : IComponentData { public TerraformingTarget m_Target; }
+    public enum TerraformingTarget : int { None = -1, Height = 0, Ore = 1, Oil = 2, FertileLand = 3, GroundWater = 4, Material = 5 }
+    public enum TerraformingType : int { Shift = 0, Level = 1, Soften = 2, Slope = 3 }
+    public struct TerraformingData : IComponentData
+    {
+        public TerraformingType m_Type;
+        public TerraformingTarget m_Target;
+    }
 }
 
 namespace Game.Objects
@@ -390,6 +395,9 @@ namespace Game.Simulation
         public bool freezeCascadeUpdates;
         public int GetHeightDataCalls { get; private set; }
         public int ReleaseCalls { get; private set; }
+        public int UpdateMinMaxCalls { get; private set; }
+        public int OnAreaChangedCalls { get; private set; }
+        public int TriggerAsyncChangeCalls { get; private set; }
 
         public TerrainHeightData GetHeightData(bool waitForPending = false)
         {
@@ -402,8 +410,26 @@ namespace Game.Simulation
             ReleaseCalls++;
         }
 
-        public void OnAreaChanged(in Colossal.Mathematics.Bounds2 area) { }
-        public void TriggerAsyncChange() { }
+        public void UpdateMinMax(Game.Tools.Brush brush, Colossal.Mathematics.Bounds2 area)
+        {
+            UpdateMinMaxCalls++;
+        }
+
+        public void OnAreaChanged(in Colossal.Mathematics.Bounds2 area)
+        {
+            OnAreaChangedCalls++;
+        }
+
+        public void TriggerAsyncChange()
+        {
+            TriggerAsyncChangeCalls++;
+        }
+    }
+
+    public static class TerrainUtils
+    {
+        public static float SampleHeight(ref TerrainHeightData data, float3 worldPosition) =>
+            data.Sample(worldPosition);
     }
 
     public sealed class WaterSystem
@@ -411,6 +437,7 @@ namespace Game.Simulation
         public WaterSurfaceData<SurfaceWater> Data;
         public int GetSurfaceDataCalls { get; private set; }
         public int ReleaseCalls { get; private set; }
+        public int TerrainWillChangeCalls { get; private set; }
 
         public WaterSurfaceData<SurfaceWater> GetSurfaceData(out Unity.Jobs.JobHandle deps)
         {
@@ -424,7 +451,10 @@ namespace Game.Simulation
             ReleaseCalls++;
         }
 
-        public void TerrainWillChangeFromBrush(Colossal.Mathematics.Bounds2 bounds) { }
+        public void TerrainWillChangeFromBrush(Colossal.Mathematics.Bounds2 bounds)
+        {
+            TerrainWillChangeCalls++;
+        }
     }
 
     public static class WaterUtils
@@ -630,6 +660,7 @@ namespace Game.Tools
         public Entity m_Tool;
         public float3 m_Position;
         public float m_Size;
+        public float m_Strength;
     }
 
     public static class ToolUtils
@@ -698,9 +729,13 @@ namespace Game.Tools
 
 namespace Game.Net
 {
-    [Flags] public enum Layer { None = 0, Road = 1, Pathway = 2 }
+    [Flags] public enum Layer { None = 0, Road = 1, Pathway = 2, WaterPipe = 4 }
     public struct LocalConnect : IComponentData { }
-    public struct ConnectedNode : IBufferElementData { public Entity m_Node; }
+    public struct ConnectedNode : IBufferElementData
+    {
+        public Entity m_Node;
+        public float m_CurvePosition;
+    }
     public struct Roundabout : IComponentData { public float m_Radius; }
 }
 namespace Game.Prefabs

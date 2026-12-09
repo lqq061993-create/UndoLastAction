@@ -45,6 +45,8 @@ namespace UndoLastAction
         private ValueBinding<bool> m_GlobalUndoTrackBulldozeBinding;
         private ValueBinding<bool> m_GlobalUndoTrackUpgradeBinding;
         private ValueBinding<bool> m_GlobalUndoTrackZoneBinding;
+        private ValueBinding<bool> m_GlobalUndoTrackTerrainBinding;
+        private ValueBinding<int> m_GlobalUndoTerrainMemKbBinding;
         private ValueBinding<bool> m_GlobalUndoYieldingBinding;
         private ValueBinding<string> m_GlobalUndoYieldingToolBinding;
         private ValueBinding<string> m_GlobalUndoActiveKindBinding;
@@ -94,6 +96,8 @@ namespace UndoLastAction
             AddBinding(m_GlobalUndoTrackBulldozeBinding = new ValueBinding<bool>(Group, "globalUndoTrackBulldoze", true));
             AddBinding(m_GlobalUndoTrackUpgradeBinding = new ValueBinding<bool>(Group, "globalUndoTrackUpgrade", true));
             AddBinding(m_GlobalUndoTrackZoneBinding = new ValueBinding<bool>(Group, "globalUndoTrackZone", true));
+            AddBinding(m_GlobalUndoTrackTerrainBinding = new ValueBinding<bool>(Group, "globalUndoTrackTerrain", true));
+            AddBinding(m_GlobalUndoTerrainMemKbBinding = new ValueBinding<int>(Group, "globalUndoTerrainMemKB", 0));
             AddBinding(m_GlobalUndoYieldingBinding = new ValueBinding<bool>(Group, "globalUndoYielding", false));
             AddBinding(m_GlobalUndoYieldingToolBinding = new ValueBinding<string>(Group, "globalUndoYieldingTool", string.Empty));
             AddBinding(m_GlobalUndoActiveKindBinding = new ValueBinding<string>(Group, "globalUndoActiveKind", "none"));
@@ -182,6 +186,8 @@ namespace UndoLastAction
             m_GlobalUndoTrackBulldozeBinding.Update(!canUse || globalUndoUi.TrackBulldoze);
             m_GlobalUndoTrackUpgradeBinding.Update(!canUse || globalUndoUi.TrackUpgrade);
             m_GlobalUndoTrackZoneBinding.Update(!canUse || globalUndoUi.TrackZone);
+            m_GlobalUndoTrackTerrainBinding.Update(!canUse || globalUndoUi.TrackTerrain);
+            m_GlobalUndoTerrainMemKbBinding.Update(canUse ? globalUndoUi.TerrainMemoryKB : 0);
             m_GlobalUndoYieldingBinding.Update(canUse && globalUndoUi.ExternalToolYielding);
             m_GlobalUndoYieldingToolBinding.Update(canUse ? (globalUndoUi.ExternalToolName ?? string.Empty) : string.Empty);
             m_GlobalUndoActiveKindBinding.Update(canUse ? (globalUndoUi.ActiveStepKind ?? "none") : "none");
@@ -222,6 +228,7 @@ namespace UndoLastAction
                 case "undoTrackBulldoze": settings.UndoTrackBulldoze = value; break;
                 case "undoTrackUpgrade": settings.UndoTrackUpgrade = value; break;
                 case "undoTrackZone": settings.UndoTrackZone = value; break;
+                case "undoTrackTerrain": settings.UndoTrackTerrain = value; break;
                 case "undoBuildings": settings.UndoBuildings = value; break;
                 case "undoNetworks": settings.UndoNetworks = value; break;
                 case "undoAreas": settings.UndoAreas = value; break;

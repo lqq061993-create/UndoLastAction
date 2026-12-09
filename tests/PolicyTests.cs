@@ -68,6 +68,13 @@ internal static class PolicyTests
         Check(Compatibility.Classify(true, false) == CompatibilityTier.PreviewOnly &&
             Compatibility.Classify(false, true) == CompatibilityTier.Unavailable &&
             Compatibility.Classify(true, true) == CompatibilityTier.Verified, "Compatibility requires matching symbols and MVID.");
+
+        var coalescer = new StrokeCoalescerState(3);
+        coalescer.RecordApply("Terrain Tool", isBrushing: true, currentFrame: 100);
+        Check(!coalescer.ShouldFinalize("Terrain Tool", isBrushing: true, appliedThisFrame: false, currentFrame: 112),
+            "Active brush stroke stays coalesced within the brush window.");
+        Check(coalescer.ShouldFinalize("Terrain Tool", isBrushing: true, appliedThisFrame: false, currentFrame: 113),
+            "Active brush tool finalizes after exceeding the brush idle window even when ToolBaseSystem.brushing stays true.");
     }
 
     private static void VerifySettings()
@@ -102,8 +109,8 @@ internal static class PolicyTests
         LegacySettingsMigrator.ImportOnce(null, current);
         Check(current.LegacyImportComplete && !current.UndoTrackBuild && !current.UndoBuildings && current.EnableUndoProgressFx,
             "Imports saved prefs when the history field is absent.");
-        Check(!current.UndoTrackTerrain && current.MaxUndoHistorySteps == 10 && current.Language == InterfaceLanguage.SimplifiedChinese,
-            "Terrain stays disabled, default history survives, and language migrates.");
+        Check(current.UndoTrackTerrain && current.MaxUndoHistorySteps == 10 && current.Language == InterfaceLanguage.SimplifiedChinese,
+            "Terrain tracking migrates cleanly, default history survives, and language migrates.");
         Check(current.UndoBinding.action == Settings.UndoActionName && current.UndoBinding.path == "z" &&
             current.UndoBinding.modifiers == 3, "The registered undo action receives the old path and modifiers.");
         Check(current.TogglePauseUndoBinding.action == Settings.TogglePauseUndoActionName &&
@@ -165,8 +172,11 @@ internal static class PolicyTests
         Check(!hud.Contains("MutationObserver") && hud.Contains("clearInterval(dialogTimer)"),
             "Dialog tracking is independent of city HUD mutations and cleans up its timer.");
         string ui = File.ReadAllText(Path.Combine(root, "ui/src/mods/undo-ui.tsx"));
-        Check(bindings.Contains("GROUP = \"undolastaction\"") && !bindings.Contains("marqueedelete") &&
-            !bindings.Contains("filterBuildings") && !bindings.Contains("colorPalette"), "Bindings are isolated to this mod.");
+        Check(bindings.Contains("GROUP = \"undolastaction\"") && bindings.Contains("globalUndoTrackTerrain") &&
+            !bindings.Contains("marqueedelete") && !bindings.Contains("filterBuildings") && !bindings.Contains("colorPalette"),
+            "Bindings are isolated to this mod and expose terrain tracking.");
+        Check(hud.Contains("GlobalUndoTrackTerrain") && hud.Contains("globalUndo.trackTerrain") && hud.Contains("entry.tiles"),
+            "Global undo HUD exposes the terrain tracking toggle and reads serialized tile counts.");
         Check(entry.Contains("append(\"GameTopLeft\"") && entry.Contains("append(\"Game\"") &&
             !entry.Contains("extend("), "UI mounts only the independent HUD.");
         Check(ui.Contains("Creation requests submitted") && ui.Contains("UndoStalled") &&

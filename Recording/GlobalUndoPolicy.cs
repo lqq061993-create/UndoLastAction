@@ -1086,6 +1086,13 @@ namespace UndoLastAction
                 return true;
             }
 
+            // In CS2, TerrainToolSystem.brushing (and ObjectToolSystem brush mode) stay true while
+            // the tool is active even after mouse-up. Finalize once idle exceeds the brush coalesce window.
+            if (delta > IdleGapFrames * 4)
+            {
+                return true;
+            }
+
             return false;
         }
 

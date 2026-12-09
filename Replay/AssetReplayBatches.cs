@@ -150,6 +150,7 @@ namespace UndoLastAction
             m_OwnerIndex.Clear();
             m_OwnerIndexFrame = -1;
             m_PreExistingOwners.Clear();
+            m_PreExistingOwnerGrid.Clear();
             m_NeedPreExistingSnapshot = false;
             return true;
         }
@@ -172,6 +173,7 @@ namespace UndoLastAction
             m_NextAllowedFrame = 0;
             m_LastStepFrame = -1;
             m_PreExistingOwners.Clear();
+            m_PreExistingOwnerGrid.Clear();
             m_NeedPreExistingSnapshot = false;
         }
 
@@ -197,9 +199,10 @@ namespace UndoLastAction
             m_OwnerIndex.Clear();
             m_OwnerIndexFrame = -1;
             m_WaitingOperation = null;
-            m_BatchPolicy = new UndoBatchPolicy();
+            m_BatchPolicy = new UndoBatchPolicy(snap.TotalCount);
             m_OwnerPrefabs.Clear();
             m_PreExistingOwners.Clear();
+            m_PreExistingOwnerGrid.Clear();
             m_NeedPreExistingSnapshot = true;
             m_AmbiguousOwners = 0;
             m_ConnectivitySkips = 0;
@@ -265,9 +268,10 @@ namespace UndoLastAction
             m_OwnerIndex.Clear();
             m_OwnerIndexFrame = -1;
             m_WaitingOperation = null;
-            m_BatchPolicy = new UndoBatchPolicy();
+            m_BatchPolicy = new UndoBatchPolicy(snap.TotalCount);
             m_OwnerPrefabs.Clear();
             m_PreExistingOwners.Clear();
+            m_PreExistingOwnerGrid.Clear();
             m_NeedPreExistingSnapshot = true;
             m_AmbiguousOwners = 0;
             m_ConnectivitySkips = 0;
@@ -370,7 +374,9 @@ namespace UndoLastAction
             EnsureNetVerdicts(em, snap);
             double budget = StepTimeBudgetMs * Stopwatch.Frequency / 1000.0;
             int attempted = 0, buildings = 0, networks = 0;
-            bool waiting = false, saturated = false, emittedBuildingWithSubNets = false, hitBoundary = false;
+            bool waiting = false, saturated = false, hitBoundary = false;
+            const float SubNetBuildingIsolationRadiusSq = 48f * 48f;
+            List<float3> emittedSubNetBuildingPositions = null;
             var env = new PrefabSubNetEnv
             {
                 TerrainSystem = terrainSystem,
@@ -399,7 +405,29 @@ namespace UndoLastAction
                     }
                     bool buildingRequest = op.Kind == UndoOperationKind.Building || op.Kind == UndoOperationKind.Upgrade || op.Kind == UndoOperationKind.BuildingUnit || op.Kind == UndoOperationKind.SubObjectUnit;
                     bool networkRequest = op.Kind == UndoOperationKind.Net || op.Kind == UndoOperationKind.Area;
-                    if (emittedBuildingWithSubNets ||
+
+                    // Keep adjacent buildings with SubNets (<=48m XZ) in separate frames so their LocalConnect
+                    // nodes never cross-wire, while allowing distant buildings (>48m) to batch in the same frame.
+                    bool nearEmittedSubNetBuilding = false;
+                    if (emittedSubNetBuildingPositions != null &&
+                        (op.Kind == UndoOperationKind.BuildingUnit || op.Kind == UndoOperationKind.SubObjectUnit))
+                    {
+                        float3 candidatePos = op.Kind == UndoOperationKind.BuildingUnit
+                            ? op.Building.Position
+                            : op.SubObjectSubs.OwnerDef.m_Position;
+                        for (int p = 0; p < emittedSubNetBuildingPositions.Count; p++)
+                        {
+                            float dx = candidatePos.x - emittedSubNetBuildingPositions[p].x;
+                            float dz = candidatePos.z - emittedSubNetBuildingPositions[p].z;
+                            if (dx * dx + dz * dz <= SubNetBuildingIsolationRadiusSq)
+                            {
+                                nearEmittedSubNetBuilding = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (nearEmittedSubNetBuilding ||
                         attempted >= m_BatchPolicy.SimpleLimit ||
                         (attempted > 0 && Stopwatch.GetTimestamp() - started >= budget) ||
                         (buildingRequest && buildings >= m_BatchPolicy.BuildingLimit) ||
@@ -452,7 +480,11 @@ namespace UndoLastAction
                         else
                         {
                             valid = EmitSubObjectUnit(em, ecb, snap, op.SubObjectSubs, owner, ref env, out bool subEmittedSubNets);
-                            if (subEmittedSubNets) emittedBuildingWithSubNets = true;
+                            if (subEmittedSubNets)
+                            {
+                                emittedSubNetBuildingPositions ??= new List<float3>(4);
+                                emittedSubNetBuildingPositions.Add(op.SubObjectSubs.OwnerDef.m_Position);
+                            }
                         }
                     }
                     else if (ownerValid) switch (op.Kind)
@@ -510,7 +542,11 @@ namespace UndoLastAction
                         case UndoOperationKind.BuildingUnit:
                             handledCounts = true;
                             valid = EmitBuildingUnit(em, ecb, snap, op.Building, ref env, out bool emittedSubNets);
-                            if (emittedSubNets) emittedBuildingWithSubNets = true;
+                            if (emittedSubNets)
+                            {
+                                emittedSubNetBuildingPositions ??= new List<float3>(4);
+                                emittedSubNetBuildingPositions.Add(op.Building.Position);
+                            }
                             break;
                     }
                     if (!handledCounts)
@@ -541,7 +577,7 @@ namespace UndoLastAction
             }
             double elapsedMs = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
             m_BatchPolicy.FinishBatch(elapsedMs, saturated || attempted == MaxRequestsPerStep, waiting);
-            int stepWait = m_BatchPolicy.FrameGap + 1;
+            int stepWait = m_BatchPolicy.FrameGap;
             if (hitBoundary && (snap.ActiveMask & UndoAssetMask.Buildings) != 0 && snap.Nets.Count > 0 && snap.Buildings.Count > 0)
             {
                 stepWait = Math.Max(stepWait, 5);

@@ -40,6 +40,8 @@ export const globalUndoTrackBuild$ = bindValue<boolean>(GROUP, "globalUndoTrackB
 export const globalUndoTrackBulldoze$ = bindValue<boolean>(GROUP, "globalUndoTrackBulldoze", true);
 export const globalUndoTrackUpgrade$ = bindValue<boolean>(GROUP, "globalUndoTrackUpgrade", true);
 export const globalUndoTrackZone$ = bindValue<boolean>(GROUP, "globalUndoTrackZone", true);
+export const globalUndoTrackTerrain$ = bindValue<boolean>(GROUP, "globalUndoTrackTerrain", true);
+export const globalUndoTerrainMemKB$ = bindValue<number>(GROUP, "globalUndoTerrainMemKB", 0);
 export const globalUndoYielding$ = bindValue<boolean>(GROUP, "globalUndoYielding", false);
 export const globalUndoYieldingTool$ = bindValue<string>(GROUP, "globalUndoYieldingTool", "");
 export const globalUndoActiveKind$ = bindValue<string>(GROUP, "globalUndoActiveKind", "none");
@@ -93,6 +95,8 @@ export interface GlobalUndoHistoryEntry {
     deleted: number;
     inPlace: number;
     zones: number;
+    tiles?: number;
+    terrainEvicted?: boolean;
     ts: number;
 }
 
@@ -116,6 +120,8 @@ export function useGlobalUndoState() {
         trackBulldoze: useValue(globalUndoTrackBulldoze$),
         trackUpgrade: useValue(globalUndoTrackUpgrade$),
         trackZone: useValue(globalUndoTrackZone$),
+        trackTerrain: useValue(globalUndoTrackTerrain$),
+        terrainMemKB: useValue(globalUndoTerrainMemKB$),
         yielding: useValue(globalUndoYielding$),
         yieldingTool: useValue(globalUndoYieldingTool$),
         activeKind: useValue(globalUndoActiveKind$),

@@ -1,30 +1,14 @@
-using System;
 using System.Collections.Generic;
-using Colossal.Collections;
 using Colossal.Mathematics;
-using Game;
 using Game.Areas;
-using Game.Buildings;
 using Game.Common;
-using Game.Creatures;
 using Game.Net;
-using Game.Objects;
 using Game.Prefabs;
-using Game.Rendering;
-using Game.Simulation;
 using Game.Tools;
-using Game.Vehicles;
-using Game.Zones;
-using ZoneCell = Game.Zones.Cell;
-using Unity.Collections;
 using Unity.Entities;
-using Unity.Jobs;
 using Unity.Mathematics;
-using UnityEngine;
-using UnityEngine.Experimental.Rendering;
 using NetElevation = Game.Net.Elevation;
 using NetNode = Game.Net.Node;
-using GameObject = Game.Objects.Object;
 
 namespace UndoLastAction
 {
@@ -36,9 +20,15 @@ namespace UndoLastAction
             if (!TryBuildNetRecord(em, patch.Entity, out InPlaceNetRecord after)) return;
 
             Entity node = patch.MoveNodeEntity != Entity.Null ? patch.MoveNodeEntity : after.IsNode ? patch.Entity : Entity.Null;
-            var expected = new InPlaceNetExpectedState { EntityState = after, Neighbors = ReadLiveNeighborEdges(em, node) };
+            var expected = new InPlaceNetExpectedState
+            {
+                EntityState = after,
+                Neighbors = ReadLiveNeighborEdges(em, node),
+            };
             if (patch.MoveNodeEntity != Entity.Null)
+            {
                 TryBuildNetRecord(em, patch.MoveNodeEntity, out expected.MovedNodeState);
+            }
             tx.InPlaceNetExpected[patch.Entity] = expected;
         }
 
@@ -55,26 +45,74 @@ namespace UndoLastAction
             return EntityOrder.Sorted(edges).ToArray();
         }
 
-        private static bool MatchesRoadState(EntityManager em, Entity entity, in InPlaceNetRecord expected)
+        private static bool MatchesRoadState(EntityManager em, Entity entity, in InPlaceNetRecord expected, bool allowPostDeleteNodeRotation)
         {
-            return IsAlivePermanent(em, entity) && em.HasComponent<PrefabRef>(entity) &&
+            return IsAlivePermanent(em, entity) &&
+                   em.HasComponent<PrefabRef>(entity) &&
                    em.HasComponent<Edge>(entity) == expected.HasEdge &&
                    em.HasComponent<NetNode>(entity) == expected.IsNode &&
                    em.HasComponent<Curve>(entity) == expected.HasCurve &&
                    HasSameOwner(em, expected, entity) &&
-                   !HasNetMutatedInPlace(em, entity, expected);
+                   !HasNetMutatedInPlace(em, entity, expected, ignoreNodeRotation: allowPostDeleteNodeRotation);
         }
 
-        private static bool ValidateInPlacePatches(EntityManager em, GlobalUndoTransaction tx, bool beforeFirstWrite)
+        /// <summary>
+        /// Validates that no external player/mod edits mutated our in-place targets.
+        /// Before Phase 1 (<paramref name="beforeFirstWrite"/> = true), every field and neighbor set must match strictly.
+        /// After Phase 1 (<paramref name="beforeFirstWrite"/> = false), Phase 1 has intentionally deleted our newly built
+        /// branch edges — which causes CS2 to recalculate shared node rotation/elevation/composition and remove deleted
+        /// edges from ConnectedEdge — so while unpaused we enforce liveness, ownership, and foreign-edge suppression
+        /// without false-aborting on CS2's post-delete net recalculation; if the user paused mid-undo, we also re-verify
+        /// geometry/prefab state.
+        /// </summary>
+        private static bool ValidateInPlacePatches(
+            EntityManager em,
+            GlobalUndoTransaction tx,
+            bool beforeFirstWrite,
+            bool pausedSincePhase0,
+            out string conflictReason)
         {
+            conflictReason = string.Empty;
+            bool checkFullState = beforeFirstWrite || pausedSincePhase0 || tx.CreatedEntities.Count == 0;
+            bool allowPostDeleteNodeRotation = !beforeFirstWrite && tx.CreatedEntities.Count > 0;
             foreach (var entry in tx.InPlaceNetPatches)
             {
                 InPlaceNetRecord patch = entry.Value;
-                if (!tx.InPlaceNetExpected.TryGetValue(entry.Key, out InPlaceNetExpectedState expected) ||
-                    !MatchesRoadState(em, entry.Key, expected.EntityState) ||
-                    (patch.MoveNodeEntity != Entity.Null &&
-                     !MatchesRoadState(em, patch.MoveNodeEntity, expected.MovedNodeState)))
+                if (!tx.InPlaceNetExpected.TryGetValue(entry.Key, out InPlaceNetExpectedState expected))
+                {
+                    conflictReason = $"missing-expected:{entry.Key.Index}";
                     return false;
+                }
+
+                if (!IsAlivePermanent(em, entry.Key) || !em.HasComponent<PrefabRef>(entry.Key) ||
+                    em.HasComponent<Edge>(entry.Key) != expected.EntityState.HasEdge ||
+                    em.HasComponent<NetNode>(entry.Key) != expected.EntityState.IsNode ||
+                    !HasSameOwner(em, expected.EntityState, entry.Key))
+                {
+                    conflictReason = $"entity-dead-or-owner:{entry.Key.Index}";
+                    return false;
+                }
+
+                if (checkFullState && !MatchesRoadState(em, entry.Key, expected.EntityState, allowPostDeleteNodeRotation))
+                {
+                    conflictReason = $"entity-mutated:{entry.Key.Index}";
+                    return false;
+                }
+
+                if (patch.MoveNodeEntity != Entity.Null)
+                {
+                    if (!IsAlivePermanent(em, patch.MoveNodeEntity) || !em.HasComponent<NetNode>(patch.MoveNodeEntity) ||
+                        !HasSameOwner(em, expected.MovedNodeState, patch.MoveNodeEntity))
+                    {
+                        conflictReason = $"move-node-dead:{patch.MoveNodeEntity.Index}";
+                        return false;
+                    }
+                    if (checkFullState && !MatchesRoadState(em, patch.MoveNodeEntity, expected.MovedNodeState, allowPostDeleteNodeRotation))
+                    {
+                        conflictReason = $"move-node-mutated:{patch.MoveNodeEntity.Index}";
+                        return false;
+                    }
+                }
 
                 Entity node = patch.MoveNodeEntity != Entity.Null ? patch.MoveNodeEntity : patch.IsNode ? entry.Key : Entity.Null;
                 if (node == Entity.Null) continue;
@@ -82,26 +120,37 @@ namespace UndoLastAction
                 Entity[] current = ReadLiveNeighborEdges(em, node);
                 if (current == null || expected.Neighbors == null)
                 {
-                    if (current != expected.Neighbors || patch.RequireSingleConnectedEdge) return false;
+                    if (current != expected.Neighbors || patch.RequireSingleConnectedEdge)
+                    {
+                        conflictReason = $"neighbors-null:{node.Index}";
+                        return false;
+                    }
                     continue;
                 }
+
                 var allowed = new HashSet<Entity>(expected.Neighbors);
-                if (!allowed.IsSupersetOf(current)) return false;
-                if (beforeFirstWrite && !allowed.SetEquals(current)) return false;
+                if (!allowed.IsSupersetOf(current))
+                {
+                    conflictReason = $"foreign-edge-spliced:{node.Index}";
+                    return false;
+                }
+                if (beforeFirstWrite && !allowed.SetEquals(current))
+                {
+                    conflictReason = $"neighbors-changed:{node.Index}";
+                    return false;
+                }
             }
             return true;
         }
 
-        private static bool IsHardProtected(EntityManager em, Entity entity)
-        {
-            return em.HasComponent<MapTile>(entity) ||
-                   em.HasComponent<District>(entity) ||
-                   em.HasComponent<OverlayDistrict>(entity) ||
-                   em.HasComponent<Game.Objects.OutsideConnection>(entity) ||
-                   em.HasComponent<Game.Net.OutsideConnection>(entity) ||
-                   em.HasComponent<Game.Objects.ElectricityOutsideConnection>(entity) ||
-                   em.HasComponent<Game.Objects.WaterPipeOutsideConnection>(entity);
-        }
+        private static bool IsHardProtected(EntityManager em, Entity entity) =>
+            em.HasComponent<MapTile>(entity) ||
+            em.HasComponent<District>(entity) ||
+            em.HasComponent<OverlayDistrict>(entity) ||
+            em.HasComponent<Game.Objects.OutsideConnection>(entity) ||
+            em.HasComponent<Game.Net.OutsideConnection>(entity) ||
+            em.HasComponent<Game.Objects.ElectricityOutsideConnection>(entity) ||
+            em.HasComponent<Game.Objects.WaterPipeOutsideConnection>(entity);
 
         private static void ExecuteDeleteCreatedPhase(
             EntityManager em,
@@ -117,6 +166,7 @@ namespace UndoLastAction
             skipped = 0;
             var liveRoots = new List<Entity>(tx.CreatedEntities.Count);
             var parentOwnersToRefresh = new HashSet<Entity>();
+
             for (int i = 0; i < tx.CreatedEntities.Count; i++)
             {
                 CreatedEntityRecord rec = tx.CreatedEntities[i];
@@ -124,7 +174,6 @@ namespace UndoLastAction
                 if (target == Entity.Null || !em.Exists(target) || em.HasComponent<Deleted>(target) ||
                     em.HasComponent<Temp>(target) || IsHardProtected(em, target))
                 {
-                    // A lookalike in the same location may belong to a different operation.
                     skipped++;
                     continue;
                 }
@@ -148,10 +197,7 @@ namespace UndoLastAction
                 }
             }
 
-            if (liveRoots.Count == 0)
-            {
-                return;
-            }
+            if (liveRoots.Count == 0) return;
 
             DeletionPlan plan = Cascade.Plan(em, liveRoots);
             Cascade.Submit(em, ecb, plan, out _);
@@ -189,8 +235,7 @@ namespace UndoLastAction
                         !em.HasComponent<Owner>(target))
                     {
                         Bezier4x3 c = em.GetComponentData<Curve>(target).m_Bezier;
-                        float3 mid = 0.125f * c.a + 0.375f * c.b + 0.375f * c.c + 0.125f * c.d;
-                        refreshNetPositions.Add(mid);
+                        refreshNetPositions.Add(0.125f * c.a + 0.375f * c.b + 0.375f * c.c + 0.125f * c.d);
                     }
                 }
             }
@@ -218,124 +263,16 @@ namespace UndoLastAction
             {
                 InPlaceNetRecord rec = kv.Value;
                 Entity e = rec.Entity;
-                if (e == Entity.Null || !em.Exists(e) || em.HasComponent<Deleted>(e) ||
-                    rec.Prefab == Entity.Null || !em.Exists(rec.Prefab) || em.HasComponent<Deleted>(rec.Prefab))
+                if (!IsAlivePermanent(em, e) || !IsAlivePermanent(em, rec.Prefab))
                 {
                     skipped++;
                     continue;
                 }
 
-                // Combine-shrink topology safety check & far-end node relocation
-                if (rec.MoveNodeEntity != Entity.Null)
+                if (rec.MoveNodeEntity != Entity.Null && !TryRelocateCombineFarNode(em, ecb, e, rec, toUpdate))
                 {
-                    Entity moveNode = rec.MoveNodeEntity;
-                    if (!em.Exists(moveNode) || em.HasComponent<Deleted>(moveNode) || !em.HasComponent<NetNode>(moveNode))
-                    {
-                        skipped++;
-                        continue;
-                    }
-
-                    if (rec.HasEdge)
-                    {
-                        if (!em.HasComponent<Edge>(e))
-                        {
-                            skipped++;
-                            continue;
-                        }
-                        Edge combineLiveEdge = em.GetComponentData<Edge>(e);
-                        bool sameEndpoints =
-                            (combineLiveEdge.m_Start == rec.EdgeStart && combineLiveEdge.m_End == rec.EdgeEnd) ||
-                            GlobalUndoPolicy.ShouldRestoreReversedEdgeEndpoints(
-                                rec.EdgeStart.Index, rec.EdgeStart.Version,
-                                rec.EdgeEnd.Index, rec.EdgeEnd.Version,
-                                combineLiveEdge.m_Start.Index, combineLiveEdge.m_Start.Version,
-                                combineLiveEdge.m_End.Index, combineLiveEdge.m_End.Version);
-                        if (!sameEndpoints)
-                        {
-                            skipped++;
-                            continue;
-                        }
-                    }
-
-                    if (rec.RequireSingleConnectedEdge)
-                    {
-                        if (!em.HasBuffer<ConnectedEdge>(moveNode))
-                        {
-                            skipped++;
-                            continue;
-                        }
-
-                        DynamicBuffer<ConnectedEdge> conn = em.GetBuffer<ConnectedEdge>(moveNode, isReadOnly: true);
-                        bool hasForeignLiveEdge = false;
-                        int liveEdgeCount = 0;
-                        for (int c = 0; c < conn.Length; c++)
-                        {
-                            Entity ce = conn[c].m_Edge;
-                            if (ce == Entity.Null || !em.Exists(ce) || em.HasComponent<Deleted>(ce) || em.HasComponent<Temp>(ce))
-                            {
-                                continue;
-                            }
-                            liveEdgeCount++;
-                            if (ce != e)
-                            {
-                                hasForeignLiveEdge = true;
-                                break;
-                            }
-                        }
-
-                        if (hasForeignLiveEdge || liveEdgeCount != 1)
-                        {
-                            skipped++;
-                            continue;
-                        }
-                    }
-
-                    ecb.SetComponent(moveNode, new NetNode
-                    {
-                        m_Position = rec.TargetNodePosition,
-                        m_Rotation = rec.TargetNodeRotation,
-                    });
-
-                    if (rec.TargetNodePrefab != Entity.Null &&
-                        em.Exists(rec.TargetNodePrefab) && !em.HasComponent<Deleted>(rec.TargetNodePrefab) &&
-                        em.HasComponent<PrefabRef>(moveNode))
-                    {
-                        ecb.SetComponent(moveNode, new PrefabRef { m_Prefab = rec.TargetNodePrefab });
-                    }
-
-                    if (rec.TargetNodeHasUpgraded)
-                    {
-                        if (em.HasComponent<Upgraded>(moveNode))
-                        {
-                            ecb.SetComponent(moveNode, new Upgraded { m_Flags = rec.TargetNodeUpgradedFlags });
-                        }
-                        else
-                        {
-                            ecb.AddComponent(moveNode, new Upgraded { m_Flags = rec.TargetNodeUpgradedFlags });
-                        }
-                    }
-                    else if (em.HasComponent<Upgraded>(moveNode))
-                    {
-                        ecb.RemoveComponent<Upgraded>(moveNode);
-                    }
-
-                    if (rec.TargetNodeHasElevation)
-                    {
-                        if (em.HasComponent<NetElevation>(moveNode))
-                        {
-                            ecb.SetComponent(moveNode, new NetElevation { m_Elevation = rec.TargetNodeElevation });
-                        }
-                        else
-                        {
-                            ecb.AddComponent(moveNode, new NetElevation { m_Elevation = rec.TargetNodeElevation });
-                        }
-                    }
-                    else if (em.HasComponent<NetElevation>(moveNode))
-                    {
-                        ecb.RemoveComponent<NetElevation>(moveNode);
-                    }
-
-                    toUpdate.Add(moveNode);
+                    skipped++;
+                    continue;
                 }
 
                 if (em.HasComponent<PrefabRef>(e))
@@ -343,53 +280,9 @@ namespace UndoLastAction
                     ecb.SetComponent(e, new PrefabRef { m_Prefab = rec.Prefab });
                 }
 
-                if (rec.HasUpgraded)
-                {
-                    if (em.HasComponent<Upgraded>(e))
-                    {
-                        ecb.SetComponent(e, new Upgraded { m_Flags = rec.UpgradedFlags });
-                    }
-                    else
-                    {
-                        ecb.AddComponent(e, new Upgraded { m_Flags = rec.UpgradedFlags });
-                    }
-                }
-                else if (em.HasComponent<Upgraded>(e))
-                {
-                    ecb.RemoveComponent<Upgraded>(e);
-                }
-
-                if (rec.HasCustomColor)
-                {
-                    if (em.HasComponent<NetCustomColorVariation>(e))
-                    {
-                        ecb.SetComponent(e, new NetCustomColorVariation { m_ColorSet = rec.CustomColor });
-                    }
-                    else
-                    {
-                        ecb.AddComponent(e, new NetCustomColorVariation { m_ColorSet = rec.CustomColor });
-                    }
-                }
-                else if (em.HasComponent<NetCustomColorVariation>(e))
-                {
-                    ecb.RemoveComponent<NetCustomColorVariation>(e);
-                }
-
-                if (rec.HasElevation)
-                {
-                    if (em.HasComponent<NetElevation>(e))
-                    {
-                        ecb.SetComponent(e, new NetElevation { m_Elevation = rec.Elevation });
-                    }
-                    else
-                    {
-                        ecb.AddComponent(e, new NetElevation { m_Elevation = rec.Elevation });
-                    }
-                }
-                else if (em.HasComponent<NetElevation>(e))
-                {
-                    ecb.RemoveComponent<NetElevation>(e);
-                }
+                SyncOptionalComponent(em, ecb, e, rec.HasUpgraded, new Upgraded { m_Flags = rec.UpgradedFlags });
+                SyncOptionalComponent(em, ecb, e, rec.HasCustomColor, new NetCustomColorVariation { m_ColorSet = rec.CustomColor });
+                SyncOptionalComponent(em, ecb, e, rec.HasElevation, new NetElevation { m_Elevation = rec.Elevation });
 
                 if (rec.HasCurve && em.HasComponent<Curve>(e))
                 {
@@ -400,8 +293,7 @@ namespace UndoLastAction
                 {
                     Edge liveEdge = em.GetComponentData<Edge>(e);
                     if (rec.EdgeStart != Entity.Null && rec.EdgeEnd != Entity.Null && rec.EdgeStart != rec.EdgeEnd &&
-                        em.Exists(rec.EdgeStart) && !em.HasComponent<Deleted>(rec.EdgeStart) &&
-                        em.Exists(rec.EdgeEnd) && !em.HasComponent<Deleted>(rec.EdgeEnd) &&
+                        IsAlivePermanent(em, rec.EdgeStart) && IsAlivePermanent(em, rec.EdgeEnd) &&
                         GlobalUndoPolicy.ShouldRestoreReversedEdgeEndpoints(
                             rec.EdgeStart.Index, rec.EdgeStart.Version,
                             rec.EdgeEnd.Index, rec.EdgeEnd.Version,
@@ -419,25 +311,7 @@ namespace UndoLastAction
                 if (rec.IsNode && em.HasComponent<NetNode>(e))
                 {
                     ecb.SetComponent(e, new NetNode { m_Position = rec.NodePosition, m_Rotation = rec.NodeRotation });
-                    if (em.HasBuffer<ConnectedEdge>(e))
-                    {
-                        DynamicBuffer<ConnectedEdge> connEdges = em.GetBuffer<ConnectedEdge>(e, isReadOnly: true);
-                        for (int c = 0; c < connEdges.Length; c++)
-                        {
-                            Entity adj = connEdges[c].m_Edge;
-                            if (adj == Entity.Null || !em.Exists(adj) || em.HasComponent<Deleted>(adj) || em.HasComponent<Temp>(adj))
-                            {
-                                continue;
-                            }
-                            toUpdate.Add(adj);
-                            if (em.HasComponent<Edge>(adj))
-                            {
-                                Edge adjEdge = em.GetComponentData<Edge>(adj);
-                                if (adjEdge.m_Start != Entity.Null) toUpdate.Add(adjEdge.m_Start);
-                                if (adjEdge.m_End != Entity.Null) toUpdate.Add(adjEdge.m_End);
-                            }
-                        }
-                    }
+                    CollectAdjacentEdgesForUpdate(em, e, toUpdate);
                 }
 
                 if (rec.HasSubReplacements)
@@ -461,20 +335,104 @@ namespace UndoLastAction
                 toUpdate.Add(e);
                 if (restoredRoadMidpoints != null && rec.HasCurve && rec.HasEdge && !em.HasComponent<Owner>(e))
                 {
-                    float3 mid = 0.125f * rec.Curve.a + 0.375f * rec.Curve.b + 0.375f * rec.Curve.c + 0.125f * rec.Curve.d;
-                    restoredRoadMidpoints.Add(mid);
+                    restoredRoadMidpoints.Add(0.125f * rec.Curve.a + 0.375f * rec.Curve.b + 0.375f * rec.Curve.c + 0.125f * rec.Curve.d);
                 }
                 restored++;
             }
 
             foreach (Entity u in toUpdate)
             {
-                if (u != Entity.Null && em.Exists(u) && !em.HasComponent<Deleted>(u) && !em.HasComponent<Updated>(u))
+                if (IsAlivePermanent(em, u) && !em.HasComponent<Updated>(u))
                 {
                     ecb.AddComponent<Updated>(u);
                 }
             }
         }
-    }
 
+        private static bool TryRelocateCombineFarNode(
+            EntityManager em,
+            EntityCommandBuffer ecb,
+            Entity edgeEntity,
+            in InPlaceNetRecord rec,
+            HashSet<Entity> toUpdate)
+        {
+            Entity moveNode = rec.MoveNodeEntity;
+            if (!IsAlivePermanent(em, moveNode) || !em.HasComponent<NetNode>(moveNode)) return false;
+
+            if (rec.HasEdge)
+            {
+                if (!em.HasComponent<Edge>(edgeEntity)) return false;
+                Edge liveEdge = em.GetComponentData<Edge>(edgeEntity);
+                bool sameEndpoints =
+                    (liveEdge.m_Start == rec.EdgeStart && liveEdge.m_End == rec.EdgeEnd) ||
+                    GlobalUndoPolicy.ShouldRestoreReversedEdgeEndpoints(
+                        rec.EdgeStart.Index, rec.EdgeStart.Version,
+                        rec.EdgeEnd.Index, rec.EdgeEnd.Version,
+                        liveEdge.m_Start.Index, liveEdge.m_Start.Version,
+                        liveEdge.m_End.Index, liveEdge.m_End.Version);
+                if (!sameEndpoints) return false;
+            }
+
+            if (rec.RequireSingleConnectedEdge)
+            {
+                if (!em.HasBuffer<ConnectedEdge>(moveNode)) return false;
+                DynamicBuffer<ConnectedEdge> conn = em.GetBuffer<ConnectedEdge>(moveNode, isReadOnly: true);
+                int liveCount = 0;
+                for (int c = 0; c < conn.Length; c++)
+                {
+                    Entity ce = conn[c].m_Edge;
+                    if (!IsAlivePermanent(em, ce)) continue;
+                    if (ce != edgeEntity) return false;
+                    liveCount++;
+                }
+                if (liveCount != 1) return false;
+            }
+
+            ecb.SetComponent(moveNode, new NetNode
+            {
+                m_Position = rec.TargetNodePosition,
+                m_Rotation = rec.TargetNodeRotation,
+            });
+            if (IsAlivePermanent(em, rec.TargetNodePrefab) && em.HasComponent<PrefabRef>(moveNode))
+            {
+                ecb.SetComponent(moveNode, new PrefabRef { m_Prefab = rec.TargetNodePrefab });
+            }
+            SyncOptionalComponent(em, ecb, moveNode, rec.TargetNodeHasUpgraded, new Upgraded { m_Flags = rec.TargetNodeUpgradedFlags });
+            SyncOptionalComponent(em, ecb, moveNode, rec.TargetNodeHasElevation, new NetElevation { m_Elevation = rec.TargetNodeElevation });
+            toUpdate.Add(moveNode);
+            return true;
+        }
+
+        private static void CollectAdjacentEdgesForUpdate(EntityManager em, Entity node, HashSet<Entity> toUpdate)
+        {
+            if (!em.HasBuffer<ConnectedEdge>(node)) return;
+            DynamicBuffer<ConnectedEdge> connEdges = em.GetBuffer<ConnectedEdge>(node, isReadOnly: true);
+            for (int c = 0; c < connEdges.Length; c++)
+            {
+                Entity adj = connEdges[c].m_Edge;
+                if (!IsAlivePermanent(em, adj)) continue;
+                toUpdate.Add(adj);
+                if (em.HasComponent<Edge>(adj))
+                {
+                    Edge adjEdge = em.GetComponentData<Edge>(adj);
+                    if (adjEdge.m_Start != Entity.Null) toUpdate.Add(adjEdge.m_Start);
+                    if (adjEdge.m_End != Entity.Null) toUpdate.Add(adjEdge.m_End);
+                }
+            }
+        }
+
+        private static void SyncOptionalComponent<T>(EntityManager em, EntityCommandBuffer ecb, Entity e, bool shouldHave, T value)
+            where T : unmanaged, IComponentData
+        {
+            if (shouldHave)
+            {
+                if (em.HasComponent<T>(e)) ecb.SetComponent(e, value);
+                else ecb.AddComponent(e, value);
+            }
+            else if (em.HasComponent<T>(e))
+            {
+                ecb.RemoveComponent<T>(e);
+            }
+        }
+    }
 }

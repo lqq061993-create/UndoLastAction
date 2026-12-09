@@ -41,7 +41,6 @@ namespace UndoLastAction
             var deferredDeleteNetSeen = new HashSet<Entity>();
             var modifiedRoots = new List<Entity>();
             var modifiedSeen = new HashSet<Entity>();
-            bool isBulldozeTool = GlobalUndoPolicy.IsBulldozeToolId(tx.SourceToolId);
 
             tx.PendingTempLineage ??= new Dictionary<Entity, TempNetLineage>();
             tx.PendingTempLineage.Clear();
@@ -131,7 +130,7 @@ namespace UndoLastAction
 
                     if (isDelete)
                     {
-                        if (isNetOrig && !isBulldozeTool)
+                        if (isNetOrig && !em.HasComponent<Owner>(orig))
                         {
                             if (!tx.CapturedDeletedOriginals.Contains(orig) && deferredDeleteNetSeen.Add(orig))
                             {

@@ -101,9 +101,21 @@ internal static partial class HarnessProgram
         Run("scenario 61 (uncommitted deletion times out without later writes)", ScenarioReplayBarrierTimeout);
         Run("scenario 62 (packaged bridge accepts partial ground capture)", ScenarioPackagedBridgePartialCapture);
         Run("scenario 63 (leaving the city clears published undo bindings)", ScenarioUiUnavailableReset);
+        Run("scenario 64 (terrain brush capture skips negative Level clicks, First-Write-Wins, and restores heightmap)", ScenarioTerrainBrushCaptureAndRestore);
+        Run("scenario 65 (isolated single-building heal wires internal SubNet edges and LocalConnect nodes without cross-building interference)", ScenarioBuildingIsolatedHealWiresInternalSubNetEdges);
+        Run("scenario 66 (Delete+Create adjacent road rebuild is preserved in-place without delete+rebuild on undo)", ScenarioRoadBuildDeleteCreateAdjacentPreservedInPlace);
+        Run("scenario 67 (Phase 2 tolerates Phase 1 branch removal and node rotation while still blocking real foreign splices)", ScenarioRoadUndoNoFalseConflictAfterPhase1NodeRotation);
+        Run("scenario 68 (ConnectionRefreshCoordinator directly wires LocalConnect nodes into adjacent street ConnectedNode buffers)", ScenarioLocalConnectDirectBufferWiring);
+        Run("scenario 69 (NodeReductionSystem Delete+Create straight road extension reconciles to in-place shrink without delete+rebuild)", ScenarioRoadStraightExtensionDeleteCreateCombine);
+        Run("scenario 70 (Phase 2 tolerates CS2 post-delete net recalculation while unpaused, and catches edits during pause)", ScenarioRoadPhase2ToleratesPostDeleteNetRecalculation);
+        Run("scenario 71 (bulldozing a building with owned SubNets folds them into BuildingUnit with zero duplicate NetIdentityRejected skips)", ScenarioBulldozeBuildingWithOwnedSubNetsNoDuplicateNetRejects);
+        Run("scenario 72 (corner building LocalConnect wires all nearby external streets so vanilla ReferencesSystem chooses valid frontage)", ScenarioCornerBuildingWiresAllNearbyExternalStreets);
+        Run("scenario 73 (distant SubNet buildings batch in one frame and Stage 2 refresh chunks >48 buildings without drops)", ScenarioDistantSubNetBuildingsBatchAndChunkedRefresh);
+        Run("scenario 74 (TryFindLiveNetNodeNear filters incompatible net layers and EmitNetRecord drops speculative wide snaps instead of rejecting roads)", ScenarioNetNodeLayerFilterAndWideFallbackSafety);
+        Run("scenario 75 (road split with NodeReductionSystem endpoint shift reconciles cleanly and stretches split half back in-place)", ScenarioRoadSplitWithMovedEndpointReconcilesInPlace);
 
         Console.WriteLine(s_Failures == 0
-            ? "Undo harness: 63 scenarios, " + s_Checks + " checks passed"
+            ? "Undo harness: 75 scenarios, " + s_Checks + " checks passed"
             : "Undo harness: " + s_Failures + " of " + s_Checks + " checks failed");
         return s_Failures == 0 ? 0 : 1;
     }

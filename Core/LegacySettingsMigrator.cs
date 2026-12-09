@@ -11,7 +11,6 @@ namespace UndoLastAction
     {
         internal static void ImportOnce(IMod mod, Settings current)
         {
-            current.UndoTrackTerrain = false;
             if (!current.LegacyImportComplete) Import(mod, current);
         }
 
@@ -38,7 +37,7 @@ namespace UndoLastAction
             target.UndoTrackBulldoze = source.UndoTrackBulldoze;
             target.UndoTrackUpgrade = source.UndoTrackUpgrade;
             target.UndoTrackZone = source.UndoTrackZone;
-            target.UndoTrackTerrain = false;
+            target.UndoTrackTerrain = source.UndoTrackTerrain;
             target.MaxUndoHistorySteps = GlobalUndoPolicy.ClampHistoryDepth(source.MaxUndoHistorySteps);
             target.EnableUndoProgressFx = source.EnableUndoProgressFx;
             target.UndoBuildings = source.UndoBuildings;

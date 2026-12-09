@@ -28,9 +28,15 @@ namespace UndoLastAction
             UndoReplaySystem replay = World.GetExistingSystemManaged<UndoReplaySystem>();
             if (replay == null || !replay.CanUse) return;
 
+            int frame = UnityEngine.Time.frameCount;
+            bool needObserve = replay.History.Remaps.HasPending;
+            bool needPostApply = !replay.SuppressCapture && replay.History.HasPendingPreApplyForFrame(frame);
+            if (!needObserve && !needPostApply) return;
+
             Dependency.Complete();
-            replay.History.Remaps.Observe(EntityManager, m_Created, UnityEngine.Time.frameCount);
-            if (!replay.SuppressCapture)
+            if (needObserve)
+                replay.History.Remaps.Observe(EntityManager, m_Created, frame);
+            if (needPostApply)
                 replay.History.OnPostApply(EntityManager, m_Created);
         }
     }

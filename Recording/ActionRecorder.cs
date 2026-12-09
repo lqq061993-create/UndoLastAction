@@ -40,6 +40,8 @@ namespace UndoLastAction
         private GlobalUndoTransaction m_OpenStroke;
         private int m_PreApplyFrame = -1;
         private int m_PostApplyFrame = -1;
+        internal bool HasPendingPreApplyForFrame(int frame) =>
+            m_OpenStroke != null && m_PreApplyFrame == frame && m_PostApplyFrame != frame;
         private int m_NextStepId = 1;
         private int m_HistoryRevision = 1;
         private string m_CachedHistoryJson = "[]";
@@ -51,9 +53,7 @@ namespace UndoLastAction
             Settings s = Mod.Settings;
             if (s == null)
             {
-                var defaults = GlobalUndoTrackOptions.AllEnabled;
-                defaults.TrackTerrain = false;
-                return defaults;
+                return GlobalUndoTrackOptions.AllEnabled;
             }
             return new GlobalUndoTrackOptions
             {
@@ -62,9 +62,7 @@ namespace UndoLastAction
                 TrackBulldoze = s.UndoTrackBulldoze,
                 TrackUpgrade = s.UndoTrackUpgrade,
                 TrackZone = s.UndoTrackZone,
-                // Heightmap readback is asynchronous. Capture remains disabled until the
-                // heights produced by an individual brush operation can be identified.
-                TrackTerrain = false,
+                TrackTerrain = s.UndoTrackTerrain,
             };
         }
 
@@ -138,6 +136,14 @@ namespace UndoLastAction
                 DeletedSnapshot = snapshot,
             };
             PushTransactionInternal(tx);
+            if (tx.CreatedEntities.Count > 0 || tx.InPlaceNetPatches.Count > 0 ||
+                tx.PreservedSplitRefreshTargets.Count > 0 || (tx.DeletedSnapshot != null && tx.DeletedSnapshot.Counts.Networks > 0))
+            {
+                StatusLogger.Write(
+                    $"[State: undo-capture, Step: {tx.StepId}, Tool: {tx.SourceToolId}, Kind: {tx.Kind}, " +
+                    $"Created: {tx.CreatedEntities.Count}, Deleted: {tx.DeletedCount}, " +
+                    $"InPlace: {tx.InPlaceNetPatches.Count}, SplitRefresh: {tx.PreservedSplitRefreshTargets.Count}]");
+            }
         }
 
         private void PushTransactionInternal(GlobalUndoTransaction tx)
@@ -233,6 +239,14 @@ namespace UndoLastAction
             }
 
             PushTransactionInternal(tx);
+            if (tx.CreatedEntities.Count > 0 || tx.InPlaceNetPatches.Count > 0 ||
+                tx.PreservedSplitRefreshTargets.Count > 0 || (tx.DeletedSnapshot != null && tx.DeletedSnapshot.Counts.Networks > 0))
+            {
+                StatusLogger.Write(
+                    $"[State: undo-capture, Step: {tx.StepId}, Tool: {tx.SourceToolId}, Kind: {tx.Kind}, " +
+                    $"Created: {tx.CreatedEntities.Count}, Deleted: {tx.DeletedCount}, " +
+                    $"InPlace: {tx.InPlaceNetPatches.Count}, SplitRefresh: {tx.PreservedSplitRefreshTargets.Count}]");
+            }
         }
 
         public void TickCoalescer(ToolSystem toolSystem, int currentFrame)
@@ -260,6 +274,18 @@ namespace UndoLastAction
             EntityQuery tempQuery,
             EntityQuery zoneTempQuery)
         {
+            OnPreApply(em, toolSystem, deletionUndo, tempQuery, zoneTempQuery, default(EntityQuery), null);
+        }
+
+        public void OnPreApply(
+            EntityManager em,
+            ToolSystem toolSystem,
+            SnapshotReplay deletionUndo,
+            EntityQuery tempQuery,
+            EntityQuery zoneTempQuery,
+            EntityQuery brushTempQuery,
+            TerrainSystem terrainSystem)
+        {
             if (HasActiveUndo || !Compatibility.CanCapture || m_PreApplyFrame == UnityEngine.Time.frameCount)
             {
                 return;
@@ -281,7 +307,8 @@ namespace UndoLastAction
 
             bool hasTemp = !tempQuery.IsEmptyIgnoreFilter;
             bool hasZoneTemp = opts.TrackZone && !zoneTempQuery.IsEmptyIgnoreFilter;
-            if (!hasTemp && !hasZoneTemp)
+            bool hasBrushTemp = opts.TrackTerrain && terrainSystem != null && !brushTempQuery.IsEmptyIgnoreFilter;
+            if (!hasTemp && !hasZoneTemp && !hasBrushTemp)
             {
                 return;
             }
@@ -317,6 +344,11 @@ namespace UndoLastAction
             if (opts.TrackZone && hasZoneTemp)
             {
                 CaptureZonePreApply(em, zoneTempQuery, m_OpenStroke);
+            }
+
+            if (hasBrushTemp)
+            {
+                CaptureTerrainBrushPreApply(em, brushTempQuery, terrainSystem, m_OpenStroke);
             }
 
             if ((opts.TrackBulldoze || opts.TrackUpgrade || opts.TrackBuild) && hasTemp)

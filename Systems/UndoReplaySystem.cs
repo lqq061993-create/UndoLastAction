@@ -120,9 +120,13 @@ namespace UndoLastAction
             ProcessHotkeys();
             if (m_Barrier == null) return;
 
-            Dependency.Complete();
             bool hadReplay = History.IsReplaying;
-            if (Compatibility.CanReplay && (m_Refresh.HasPending || m_Cleanup.HasPending))
+            bool hasRefresh = Compatibility.CanReplay && m_Refresh.HasPending;
+            bool hasCleanup = Compatibility.CanReplay && m_Cleanup.HasPending;
+            if (!hadReplay && !hasRefresh && !hasCleanup) return;
+
+            Dependency.Complete();
+            if (hasRefresh || hasCleanup)
             {
                 m_LastWriteFrame = UnityEngine.Time.frameCount;
                 m_Refresh.Advance(m_Barrier);
@@ -133,12 +137,15 @@ namespace UndoLastAction
                 m_LastWriteFrame = UnityEngine.Time.frameCount;
                 var cityConfig = World.GetExistingSystemManaged<Game.City.CityConfigurationSystem>();
                 History.TickReplay(EntityManager, m_Barrier, World.GetExistingSystemManaged<TerrainSystem>(),
-                    World.GetExistingSystemManaged<WaterSystem>(), null, null, Snapshots, out bool completed,
+                    World.GetExistingSystemManaged<WaterSystem>(),
+                    World.GetExistingSystemManaged<Game.Objects.SearchSystem>(),
+                    World.GetExistingSystemManaged<Game.Net.SearchSystem>(),
+                    Snapshots, out bool completed,
                     cityConfig != null && cityConfig.leftHandTraffic);
                 if (completed) m_Refresh.Schedule(Snapshots, History);
             }
 
-            if (Compatibility.CanReplay)
+            if (Compatibility.CanReplay && (hadReplay || hasCleanup))
                 m_Cleanup.Advance(EntityManager, m_Carriers, m_Barrier, hadReplay);
         }
 

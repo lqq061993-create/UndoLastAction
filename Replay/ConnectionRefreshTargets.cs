@@ -43,6 +43,14 @@ namespace UndoLastAction
             OriginalRoadEdge = originalRoadEdge;
         }
 
+        public bool Matches(Entity prefab, float3 position, quaternion rotation)
+        {
+            return prefab == Prefab &&
+                   math.distancesq(position.xz, Position.xz) <= 4f &&
+                   math.abs(position.y - Position.y) <= 2.5f &&
+                   math.abs(math.dot(rotation.value, Rotation.value)) >= 0.99f;
+        }
+
         public bool ExpectsRoad(EntityManager em)
         {
             return OriginalRoadEdge != Entity.Null ||

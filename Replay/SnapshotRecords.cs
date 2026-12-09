@@ -30,8 +30,8 @@ namespace UndoLastAction
     {
         public const int MaxUndoSnapshots = 10;
         public const int MaxEntitiesPerSnapshot = 8000;
-        private const int MaxRequestsPerStep = 16;
-        private const double StepTimeBudgetMs = 3.0;
+        private const int MaxRequestsPerStep = 96;
+        private const double StepTimeBudgetMs = 5.0;
 
         /// <summary>
         /// How far a restored segment's length may drift from the recorded one and still be recognised

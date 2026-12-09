@@ -32,6 +32,8 @@ namespace UndoLastAction
         {
             public Entity Entity;
             public float3 Position;
+            public Layer ConnectLayers;
+            public bool HasNetData;
         }
 
         private struct LivePrefabPosEntry
@@ -63,6 +65,7 @@ namespace UndoLastAction
         }
 
         private readonly List<PreExistingOwner> m_PreExistingOwners = new List<PreExistingOwner>();
+        private readonly Dictionary<long, List<int>> m_PreExistingOwnerGrid = new Dictionary<long, List<int>>();
         private static bool ValidObject(EntityManager em, Entity prefab, float3 position, quaternion rotation) =>
             ValidPrefab<ObjectData>(em, prefab) && em.GetComponentData<ObjectData>(prefab).m_Archetype.Valid &&
             IsFinite(position) && IsFinite(rotation) && math.lengthsq(rotation.value) > 0.5f;
@@ -76,6 +79,7 @@ namespace UndoLastAction
             if (!m_NeedPreExistingSnapshot) return;
             m_NeedPreExistingSnapshot = false;
             m_PreExistingOwners.Clear();
+            m_PreExistingOwnerGrid.Clear();
             if (m_OwnerPrefabs.Count == 0) return;
 
             using (var query = em.CreateEntityQuery(ComponentType.ReadOnly<PrefabRef>(), ComponentType.ReadOnly<Game.Objects.Transform>()))
@@ -88,19 +92,57 @@ namespace UndoLastAction
                     bool isBuilding = em.HasComponent<Building>(candidate);
                     if (!isBuilding && !m_OwnerPrefabs.Contains(prefab)) continue;
                     var transform = em.GetComponentData<Game.Objects.Transform>(candidate);
+                    int idx = m_PreExistingOwners.Count;
                     m_PreExistingOwners.Add(new PreExistingOwner { Prefab = prefab, Position = transform.m_Position, IsBuilding = isBuilding });
+                    long cellKey = SpatialCellKey(SpatialCellCoord(transform.m_Position.x), SpatialCellCoord(transform.m_Position.z));
+                    if (!m_PreExistingOwnerGrid.TryGetValue(cellKey, out List<int> bucket))
+                    {
+                        bucket = new List<int>(4);
+                        m_PreExistingOwnerGrid[cellKey] = bucket;
+                    }
+                    bucket.Add(idx);
                 }
             }
         }
 
         private bool IsPreExisting(Entity prefab, float3 position)
         {
+            if (m_PreExistingOwnerGrid.Count == 0) return false;
             float limit = OccupancyPolicy.OverlapRadius * OccupancyPolicy.OverlapRadius;
-            for (int i = 0; i < m_PreExistingOwners.Count; i++)
+            int baseCx = SpatialCellCoord(position.x);
+            int baseCz = SpatialCellCoord(position.z);
+            for (int dx = -1; dx <= 1; dx++)
             {
-                PreExistingOwner existing = m_PreExistingOwners[i];
-                if (existing.Prefab != prefab) continue;
-                if (math.distancesq(existing.Position, position) <= limit) return true;
+                for (int dz = -1; dz <= 1; dz++)
+                {
+                    if (!m_PreExistingOwnerGrid.TryGetValue(SpatialCellKey(baseCx + dx, baseCz + dz), out List<int> bucket)) continue;
+                    for (int i = 0; i < bucket.Count; i++)
+                    {
+                        PreExistingOwner existing = m_PreExistingOwners[bucket[i]];
+                        if (existing.Prefab != prefab) continue;
+                        if (math.distancesq(existing.Position, position) <= limit) return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private bool HasPreExistingBuildingAt(float3 position)
+        {
+            if (m_PreExistingOwnerGrid.Count == 0) return false;
+            int baseCx = SpatialCellCoord(position.x);
+            int baseCz = SpatialCellCoord(position.z);
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                for (int dz = -1; dz <= 1; dz++)
+                {
+                    if (!m_PreExistingOwnerGrid.TryGetValue(SpatialCellKey(baseCx + dx, baseCz + dz), out List<int> bucket)) continue;
+                    for (int i = 0; i < bucket.Count; i++)
+                    {
+                        PreExistingOwner existing = m_PreExistingOwners[bucket[i]];
+                        if (existing.IsBuilding && math.distancesq(existing.Position, position) <= 0.01f) return true;
+                    }
+                }
             }
             return false;
         }
@@ -111,8 +153,7 @@ namespace UndoLastAction
         /// </summary>
         private bool OccupiedBeforeRestore(Entity prefab, float3 position)
         {
-            if (!IsPreExisting(prefab, position) &&
-                !m_PreExistingOwners.Exists(owner => owner.IsBuilding && math.distancesq(owner.Position, position) <= 0.01f))
+            if (!IsPreExisting(prefab, position) && !HasPreExistingBuildingAt(position))
                 return false;
             m_OccupiedRestores++;
             return true;
@@ -901,9 +942,17 @@ namespace UndoLastAction
                 math.abs(math.dot(transform.m_Rotation.value, definition.m_Rotation.value)) >= OwnerMatchPolicy.RotationTolerance;
         }
 
-        private bool TryFindLiveNetNodeNear(EntityManager em, float3 recordedPos, float3 oppositePos, float maxTolerance, out Entity found)
+        private bool TryFindLiveNetNodeNear(
+            EntityManager em,
+            Entity recPrefab,
+            float3 recordedPos,
+            float3 oppositePos,
+            float maxTolerance,
+            out Entity found,
+            out bool usedWideFallback)
         {
             found = Entity.Null;
+            usedWideFallback = false;
             int frame = UnityEngine.Time.frameCount;
             if (m_LiveNetNodeGridFrame != frame)
             {
@@ -919,16 +968,41 @@ namespace UndoLastAction
                             em.HasComponent<Owner>(candidate)) continue;
                         float3 pos = em.GetComponentData<NetNode>(candidate).m_Position;
                         if (!IsFinite(pos)) continue;
+
+                        Layer connectLayers = Layer.None;
+                        bool hasNetData = false;
+                        if (em.HasComponent<PrefabRef>(candidate))
+                        {
+                            Entity candPrefab = em.GetComponentData<PrefabRef>(candidate).m_Prefab;
+                            if (candPrefab != Entity.Null && em.Exists(candPrefab) && em.HasComponent<NetData>(candPrefab))
+                            {
+                                connectLayers = em.GetComponentData<NetData>(candPrefab).m_ConnectLayers;
+                                hasNetData = true;
+                            }
+                        }
+
                         long key = SpatialCellKey(SpatialCellCoord(pos.x), SpatialCellCoord(pos.z));
                         if (!m_LiveNetNodeGrid.TryGetValue(key, out var bucket))
                         {
                             bucket = new List<LivePosEntry>(4);
                             m_LiveNetNodeGrid[key] = bucket;
                         }
-                        bucket.Add(new LivePosEntry { Entity = candidate, Position = pos });
+                        bucket.Add(new LivePosEntry
+                        {
+                            Entity = candidate,
+                            Position = pos,
+                            ConnectLayers = connectLayers,
+                            HasNetData = hasNetData,
+                        });
                     }
                 }
                 m_LiveNetNodeGridFrame = frame;
+            }
+
+            Layer recLayers = Layer.None;
+            if (recPrefab != Entity.Null && em.Exists(recPrefab) && em.HasComponent<NetData>(recPrefab))
+            {
+                recLayers = em.GetComponentData<NetData>(recPrefab).m_ConnectLayers;
             }
 
             float strictSq = NetConnectivityPolicy.EndpointTolerance * NetConnectivityPolicy.EndpointTolerance;
@@ -949,6 +1023,12 @@ namespace UndoLastAction
                     for (int i = 0; i < bucket.Count; i++)
                     {
                         LivePosEntry entry = bucket[i];
+                        if (recLayers != Layer.None && entry.HasNetData && entry.ConnectLayers != Layer.None &&
+                            (recLayers & entry.ConnectLayers) == 0)
+                        {
+                            continue;
+                        }
+
                         float distSq = math.distancesq(entry.Position, recordedPos);
                         if (distSq <= bestStrict)
                         {
@@ -964,8 +1044,19 @@ namespace UndoLastAction
                 }
             }
 
-            found = foundStrict != Entity.Null ? foundStrict : foundWide;
-            return found != Entity.Null;
+            if (foundStrict != Entity.Null)
+            {
+                found = foundStrict;
+                usedWideFallback = false;
+                return true;
+            }
+            if (foundWide != Entity.Null)
+            {
+                found = foundWide;
+                usedWideFallback = true;
+                return true;
+            }
+            return false;
         }
 
         private Entity ResolveAttachedParent(EntityManager em, in UndoAttachedRef info, Entity legacyParent)

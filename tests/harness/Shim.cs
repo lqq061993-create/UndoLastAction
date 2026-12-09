@@ -294,18 +294,53 @@ namespace UnityEngine
 
     public sealed class Texture2D : Texture
     {
+        public ushort[] PixelData;
         public Texture2D(int w, int h, UnityEngine.Experimental.Rendering.GraphicsFormat fmt, UnityEngine.Experimental.Rendering.TextureCreationFlags flags)
         {
             width = w;
             height = h;
         }
-        public void SetPixelData<T>(T[] data, int mipLevel, int sourceDataStartIndex = 0) { }
+        public void SetPixelData<T>(T[] data, int mipLevel, int sourceDataStartIndex = 0)
+        {
+            if (data is ushort[] u)
+            {
+                PixelData = (ushort[])u.Clone();
+            }
+        }
         public void Apply(bool updateMipmaps = true, bool makeNoLongerReadable = false) { }
     }
 
     public static class Graphics
     {
-        public static void CopyTexture(Texture src, int srcElement, int srcMip, int srcX, int srcY, int srcWidth, int srcHeight, Texture dst, int dstElement, int dstMip, int dstX, int dstY) { }
+        public static int CopyTextureCalls;
+        public static ushort[] LastCopiedPixels;
+        public static int LastDstX;
+        public static int LastDstY;
+        public static int LastCopyWidth;
+        public static int LastCopyHeight;
+
+        public static void ResetCopyTracking()
+        {
+            CopyTextureCalls = 0;
+            LastCopiedPixels = null;
+            LastDstX = 0;
+            LastDstY = 0;
+            LastCopyWidth = 0;
+            LastCopyHeight = 0;
+        }
+
+        public static void CopyTexture(Texture src, int srcElement, int srcMip, int srcX, int srcY, int srcWidth, int srcHeight, Texture dst, int dstElement, int dstMip, int dstX, int dstY)
+        {
+            CopyTextureCalls++;
+            LastDstX = dstX;
+            LastDstY = dstY;
+            LastCopyWidth = srcWidth;
+            LastCopyHeight = srcHeight;
+            if (src is Texture2D tex && tex.PixelData != null)
+            {
+                LastCopiedPixels = (ushort[])tex.PixelData.Clone();
+            }
+        }
     }
 }
 

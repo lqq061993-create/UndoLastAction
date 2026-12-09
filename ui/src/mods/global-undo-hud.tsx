@@ -41,6 +41,8 @@ function formatKindLabel(kind: string, t: (id: string, fallback: string) => stri
             return t("UndoLastAction.GlobalUndoKindUpgrade", "Upgrade / Replace");
         case "zone":
             return t("UndoLastAction.GlobalUndoKindZone", "Zoning");
+        case "terrain":
+            return t("UndoLastAction.GlobalUndoKindTerrain", "Terrain");
         case "mixed":
             return t("UndoLastAction.GlobalUndoKindMixed", "Mixed Action");
         default:
@@ -56,6 +58,9 @@ function formatEntryDetail(entry: GlobalUndoHistoryEntry, t: (id: string, fallba
     }
     if (entry.zones > 0) {
         parts.push(`${entry.zones} ${t("UndoLastAction.GlobalUndoZonesUnit", "blocks")}`);
+    }
+    if (entry.tiles && entry.tiles > 0) {
+        parts.push(`${entry.tiles} ${t("UndoLastAction.GlobalUndoTerrainUnit", "tiles")}`);
     }
     if (parts.length === 0) {
         parts.push(`${entry.count} ${t("UndoLastAction.GlobalUndoItemsUnit", "items")}`);
@@ -288,6 +293,12 @@ export function GlobalUndoOverlay(): JSX.Element | null {
             enabled: globalUndo.enabled && globalUndo.trackZone,
             raw: globalUndo.trackZone,
         },
+        {
+            key: "undoTrackTerrain",
+            label: t("UndoLastAction.GlobalUndoTrackTerrain", "Terrain"),
+            enabled: globalUndo.enabled && globalUndo.trackTerrain,
+            raw: globalUndo.trackTerrain,
+        },
     ];
 
     const finishedSummary = formatUndoFinishedSummary(undo, t);
@@ -467,8 +478,8 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                             </span>
                                             <span className={styles.emptySubText}>
                                                 {isZh
-                                                    ? "建造、拆除、升级或分区操作会自动记录"
-                                                    : "Build, bulldoze, upgrade, or zone actions appear here"}
+                                                    ? "建造、拆除、升级、分区或地形修改会自动记录"
+                                                    : "Build, bulldoze, upgrade, zone, or terrain actions appear here"}
                                             </span>
                                         </div>
                                     ) : (

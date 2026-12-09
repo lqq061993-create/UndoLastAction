@@ -35,6 +35,7 @@ namespace UndoLastAction
         private int m_ActivePhaseIndex;
         private UndoAssetMask m_ActiveMask = UndoAssetMask.All;
         private bool m_ActivePaused;
+        private bool m_PausedSincePhase0;
         private bool m_ActiveUsingDeletionUndo;
         private int m_ActiveTotalWork;
         private int m_ActiveCompletedWork;
@@ -166,6 +167,7 @@ namespace UndoLastAction
             m_ActiveTx = top;
             m_ActiveMask = effectiveMask;
             m_ActivePaused = false;
+            m_PausedSincePhase0 = false;
             m_ActiveUsingDeletionUndo = false;
             m_ActiveTotalWork = totalWork;
             m_ActiveCompletedWork = 0;
@@ -197,6 +199,7 @@ namespace UndoLastAction
             }
 
             m_ActivePaused = true;
+            m_PausedSincePhase0 = true;
             m_Notice = "UndoPaused";
             if (m_ActiveUsingDeletionUndo && deletionUndo != null)
             {
@@ -243,6 +246,7 @@ namespace UndoLastAction
             m_ActivePhaseIndex = 0;
             m_ActiveMask = UndoAssetMask.All;
             m_ActivePaused = false;
+            m_PausedSincePhase0 = false;
             m_ActiveUsingDeletionUndo = false;
             m_ActiveTotalWork = 0;
             m_ActiveCompletedWork = 0;
@@ -306,10 +310,10 @@ namespace UndoLastAction
 
             GlobalUndoExecutionPhase phase = m_ActivePhases[m_ActivePhaseIndex];
             if ((m_ActivePhaseIndex == 0 || phase == GlobalUndoExecutionPhase.RestoringInPlaceNets) &&
-                !ValidateInPlacePatches(em, m_ActiveTx, beforeFirstWrite: m_ActivePhaseIndex == 0))
+                !ValidateInPlacePatches(em, m_ActiveTx, beforeFirstWrite: m_ActivePhaseIndex == 0, pausedSincePhase0: m_PausedSincePhase0, out string conflictReason))
             {
                 m_ActiveSkippedWork = m_ActiveTotalWork - m_ActiveCompletedWork;
-                StatusLogger.Write($"[State: undo-road-conflict, Step: {m_ActiveTx.StepId}, Phase: {phase}]");
+                StatusLogger.Write($"[State: undo-road-conflict, Step: {m_ActiveTx.StepId}, Phase: {phase}, Reason: {conflictReason}]");
                 FailActiveReplay(deletionUndo, "UndoRoadConflict");
                 completed = true;
                 return true;
