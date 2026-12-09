@@ -9,6 +9,7 @@ using Game.Common;
 using Game.Creatures;
 using Game.Net;
 using Game.Objects;
+using Game.Policies;
 using Game.Prefabs;
 using Game.Rendering;
 using Game.Simulation;
@@ -46,6 +47,8 @@ namespace UndoLastAction
         public bool TrackUpgrade;
         public bool TrackZone;
         public bool TrackTerrain;
+        public bool TrackRelocate;
+        public bool TrackAreaDistrict;
         public bool ExternalToolYielding;
         public string ExternalToolName;
         public string ActiveStepKind;
@@ -70,6 +73,8 @@ namespace UndoLastAction
             TrackUpgrade == other.TrackUpgrade &&
             TrackZone == other.TrackZone &&
             TrackTerrain == other.TrackTerrain &&
+            TrackRelocate == other.TrackRelocate &&
+            TrackAreaDistrict == other.TrackAreaDistrict &&
             ExternalToolYielding == other.ExternalToolYielding &&
             string.Equals(ExternalToolName, other.ExternalToolName, StringComparison.Ordinal) &&
             string.Equals(ActiveStepKind, other.ActiveStepKind, StringComparison.Ordinal) &&
@@ -164,6 +169,60 @@ namespace UndoLastAction
         public readonly Dictionary<int, ZoneCellChange> Cells = new Dictionary<int, ZoneCellChange>();
     }
 
+    internal struct InPlaceObjectRelocateRecord
+    {
+        public Entity Entity;
+        public Entity Prefab;
+        public bool HasOwner;
+        public Entity OwnerEntity;
+        public bool HasBuilding;
+        public Entity OriginalRoadEdge;
+        public int Seed;
+        public bool HasColorVariation;
+        public byte ColorVariationNumber;
+
+        public float3 TargetPosition;
+        public quaternion TargetRotation;
+        public bool TargetHasElevation;
+        public float TargetElevation;
+        public ElevationFlags TargetElevationFlags;
+        public bool TargetHasAttached;
+        public Entity TargetAttachedParent;
+
+        public float3 ExpectedPosition;
+        public quaternion ExpectedRotation;
+        public bool ExpectedHasElevation;
+        public float ExpectedElevation;
+        public ElevationFlags ExpectedElevationFlags;
+        public bool ExpectedHasAttached;
+        public Entity ExpectedAttachedParent;
+    }
+
+    internal enum AreaDistrictChangeMode
+    {
+        Create = 0,
+        Modify = 1,
+        Delete = 2,
+    }
+
+    internal struct AreaDistrictChangeRecord
+    {
+        public AreaDistrictChangeMode Mode;
+        public Entity Entity;
+        public Entity Prefab;
+        public int Seed;
+        public bool IsOverlayDistrict;
+
+        public Game.Areas.Node[] TargetNodes;
+        public Game.Areas.Node[] ExpectedNodes;
+        public bool HasTargetLocalCache;
+        public LocalNodeCache[] TargetLocalCache;
+        public bool HasExpectedLocalCache;
+        public LocalNodeCache[] ExpectedLocalCache;
+
+        public Game.Policies.Policy[] Policies;
+    }
+
     internal sealed class GlobalUndoTransaction : IGlobalUndoHistoryItem
     {
         public int StepId;
@@ -179,6 +238,8 @@ namespace UndoLastAction
 
         public readonly Dictionary<Entity, InPlaceNetRecord> InPlaceNetPatches = new Dictionary<Entity, InPlaceNetRecord>();
         public readonly Dictionary<Entity, InPlaceNetExpectedState> InPlaceNetExpected = new Dictionary<Entity, InPlaceNetExpectedState>();
+        public readonly Dictionary<Entity, InPlaceObjectRelocateRecord> RelocatePatches = new Dictionary<Entity, InPlaceObjectRelocateRecord>();
+        public readonly List<AreaDistrictChangeRecord> AreaDistrictChanges = new List<AreaDistrictChangeRecord>();
         public readonly List<Entity> PreservedSplitRefreshTargets = new List<Entity>();
         public readonly Dictionary<Entity, ZoneBlockSnapshot> ZoneChanges = new Dictionary<Entity, ZoneBlockSnapshot>();
         internal readonly Dictionary<Entity, ZoneBlockSnapshot> PendingZoneChanges = new Dictionary<Entity, ZoneBlockSnapshot>();
@@ -194,12 +255,18 @@ namespace UndoLastAction
         internal HashSet<Entity> PendingNewTempNodes;
         internal Dictionary<Entity, InPlaceNetRecord> PendingOriginalNetMeta;
         internal Dictionary<Entity, SnapshotReplay.DetachedSnapshot> PendingDeletedNetFallbacks;
+        internal Dictionary<Entity, InPlaceObjectRelocateRecord> PendingRelocateCandidates;
+        internal Dictionary<Entity, AreaDistrictChangeRecord> PendingAreaModifyCandidates;
+        internal Dictionary<Entity, AreaDistrictChangeRecord> PendingAreaDeleteCandidates;
+        internal HashSet<Entity> RecordedAreaDistrictEntities;
 
         public bool IsBulkDelete => Kind == GlobalUndoActionKind.BulkDelete;
 
         public int DeletedCount => DeletedSnapshot != null ? DeletedSnapshot.TotalCount : 0;
         public int CreatedCount => CreatedEntities.Count;
         public int InPlaceNetCount => InPlaceNetPatches.Count;
+        public int RelocateCount => RelocatePatches.Count;
+        public int AreaDistrictCount => AreaDistrictChanges.Count;
         public int ZoneBlockCount => ZoneChanges.Count;
         public int TerrainTileCount => TerrainPatch != null ? TerrainPatch.TileCount : 0;
 
@@ -207,7 +274,8 @@ namespace UndoLastAction
         {
             get
             {
-                int sum = CreatedEntities.Count + DeletedCount + InPlaceNetPatches.Count + ZoneChanges.Count;
+                int sum = CreatedEntities.Count + DeletedCount + InPlaceNetPatches.Count +
+                          RelocatePatches.Count + AreaDistrictChanges.Count + ZoneChanges.Count;
                 if (TerrainTileCount > 0) sum += TerrainTileCount;
                 return sum;
             }
@@ -217,6 +285,8 @@ namespace UndoLastAction
             CreatedEntities.Count > 0 ||
             (DeletedSnapshot != null && DeletedSnapshot.TotalCount > 0) ||
             InPlaceNetPatches.Count > 0 ||
+            RelocatePatches.Count > 0 ||
+            AreaDistrictChanges.Count > 0 ||
             ZoneChanges.Count > 0 ||
             (TerrainPatch != null && TerrainPatch.TileCount > 0);
 
@@ -226,6 +296,8 @@ namespace UndoLastAction
             CreatedEntities.Count > 0 ||
             (DeletedSnapshot != null && DeletedSnapshot.TotalCount > 0) ||
             InPlaceNetPatches.Count > 0 ||
+            RelocatePatches.Count > 0 ||
+            AreaDistrictChanges.Count > 0 ||
             ZoneChanges.Count > 0;
 
         public void EvictTerrain()
@@ -246,6 +318,10 @@ namespace UndoLastAction
             PendingNewTempNodes = null;
             PendingOriginalNetMeta = null;
             PendingDeletedNetFallbacks = null;
+            PendingRelocateCandidates = null;
+            PendingAreaModifyCandidates = null;
+            PendingAreaDeleteCandidates = null;
+            RecordedAreaDistrictEntities = null;
             CreatedEntitySet.Clear();
             CapturedDeletedOriginals.Clear();
         }
@@ -261,6 +337,8 @@ namespace UndoLastAction
                 CreatedCount = CreatedEntities.Count,
                 DeletedCount = DeletedCount,
                 InPlaceNetCount = InPlaceNetPatches.Count,
+                RelocateCount = RelocatePatches.Count,
+                AreaDistrictCount = AreaDistrictChanges.Count,
                 ZoneBlockCount = ZoneChanges.Count,
                 TerrainTileCount = TerrainTileCount,
                 TerrainEvicted = TerrainEvicted,

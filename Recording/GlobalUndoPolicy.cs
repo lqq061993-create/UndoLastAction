@@ -14,6 +14,8 @@ namespace UndoLastAction
         Zone = 5,
         Terrain = 6,
         Mixed = 7,
+        Relocate = 8,
+        District = 9,
     }
 
     public enum GlobalUndoExecutionPhase
@@ -26,6 +28,7 @@ namespace UndoLastAction
         RestoringZoneAndTerrain = 5,
         Completed = 6,
         WaitingPostInPlaceNets = 7,
+        RestoringInPlaceObjectsAndAreas = 8,
     }
 
     public enum ZoneRestoreVerdict
@@ -44,6 +47,8 @@ namespace UndoLastAction
         public bool TrackUpgrade;
         public bool TrackZone;
         public bool TrackTerrain;
+        public bool TrackRelocate;
+        public bool TrackAreaDistrict;
         public bool CoalesceBrushStrokes;
 
         public static GlobalUndoTrackOptions AllEnabled => new GlobalUndoTrackOptions
@@ -54,11 +59,13 @@ namespace UndoLastAction
             TrackUpgrade = true,
             TrackZone = true,
             TrackTerrain = true,
+            TrackRelocate = true,
+            TrackAreaDistrict = true,
             CoalesceBrushStrokes = true,
         };
 
         public bool AnyCategoryEnabled =>
-            TrackBuild || TrackBulldoze || TrackUpgrade || TrackZone || TrackTerrain;
+            TrackBuild || TrackBulldoze || TrackUpgrade || TrackZone || TrackTerrain || TrackRelocate || TrackAreaDistrict;
 
         public bool Equals(GlobalUndoTrackOptions other) =>
             Enabled == other.Enabled &&
@@ -67,6 +74,8 @@ namespace UndoLastAction
             TrackUpgrade == other.TrackUpgrade &&
             TrackZone == other.TrackZone &&
             TrackTerrain == other.TrackTerrain &&
+            TrackRelocate == other.TrackRelocate &&
+            TrackAreaDistrict == other.TrackAreaDistrict &&
             CoalesceBrushStrokes == other.CoalesceBrushStrokes;
 
         public override bool Equals(object obj) => obj is GlobalUndoTrackOptions other && Equals(other);
@@ -81,6 +90,8 @@ namespace UndoLastAction
             if (TrackZone) mask |= 16;
             if (TrackTerrain) mask |= 32;
             if (CoalesceBrushStrokes) mask |= 64;
+            if (TrackRelocate) mask |= 128;
+            if (TrackAreaDistrict) mask |= 256;
             return mask;
         }
 
@@ -97,6 +108,8 @@ namespace UndoLastAction
         public int CreatedCount;
         public int DeletedCount;
         public int InPlaceNetCount;
+        public int RelocateCount;
+        public int AreaDistrictCount;
         public int ZoneBlockCount;
         public int TerrainTileCount;
         public bool TerrainEvicted;
@@ -246,6 +259,10 @@ namespace UndoLastAction
                     return options.Enabled && options.TrackZone;
                 case GlobalUndoActionKind.Terrain:
                     return options.Enabled && options.TrackTerrain;
+                case GlobalUndoActionKind.Relocate:
+                    return options.Enabled && options.TrackRelocate;
+                case GlobalUndoActionKind.District:
+                    return options.Enabled && options.TrackAreaDistrict;
                 case GlobalUndoActionKind.Mixed:
                     return options.Enabled && options.AnyCategoryEnabled;
                 default:
@@ -275,6 +292,12 @@ namespace UndoLastAction
         {
             return !string.IsNullOrEmpty(toolId) &&
                    toolId.IndexOf("Upgrade", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        public static bool IsAreaToolId(string toolId)
+        {
+            return !string.IsNullOrEmpty(toolId) &&
+                   toolId.IndexOf("Area", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         public static bool CanCoalesceStroke(string toolId, bool isBrushing, bool coalesceBrushStrokes)
@@ -321,25 +344,58 @@ namespace UndoLastAction
             bool hasZone,
             bool hasTerrain)
         {
+            return ClassifyActionKind(
+                toolId,
+                hasCreated,
+                hasDeleted,
+                hasSemanticUpgradeOrReplace,
+                hasIncidentalNetAdjustment,
+                hasZone,
+                hasTerrain,
+                hasRelocate: false,
+                hasAreaDistrict: false);
+        }
+
+        public static GlobalUndoActionKind ClassifyActionKind(
+            string toolId,
+            bool hasCreated,
+            bool hasDeleted,
+            bool hasSemanticUpgradeOrReplace,
+            bool hasIncidentalNetAdjustment,
+            bool hasZone,
+            bool hasTerrain,
+            bool hasRelocate,
+            bool hasAreaDistrict)
+        {
             bool hasBuild = hasCreated || hasIncidentalNetAdjustment;
-            if (!hasBuild && !hasDeleted && !hasSemanticUpgradeOrReplace && !hasZone && !hasTerrain)
+            if (!hasBuild && !hasDeleted && !hasSemanticUpgradeOrReplace && !hasZone && !hasTerrain && !hasRelocate && !hasAreaDistrict)
             {
                 return GlobalUndoActionKind.None;
             }
 
-            if (IsTerrainToolId(toolId) && hasTerrain && !hasBuild && !hasDeleted && !hasSemanticUpgradeOrReplace && !hasZone)
+            if (IsTerrainToolId(toolId) && hasTerrain && !hasBuild && !hasDeleted && !hasSemanticUpgradeOrReplace && !hasZone && !hasRelocate && !hasAreaDistrict)
             {
                 return GlobalUndoActionKind.Terrain;
             }
 
-            if (IsZoneToolId(toolId) && hasZone && !hasBuild && !hasDeleted && !hasSemanticUpgradeOrReplace && !hasTerrain)
+            if (IsZoneToolId(toolId) && hasZone && !hasBuild && !hasDeleted && !hasSemanticUpgradeOrReplace && !hasTerrain && !hasRelocate && !hasAreaDistrict)
             {
                 return GlobalUndoActionKind.Zone;
             }
 
-            if (IsBulldozeToolId(toolId) && hasDeleted && !hasBuild && !hasSemanticUpgradeOrReplace && !hasZone && !hasTerrain)
+            if (hasAreaDistrict && !hasBuild && !hasDeleted && !hasSemanticUpgradeOrReplace && !hasZone && !hasTerrain && !hasRelocate)
+            {
+                return GlobalUndoActionKind.District;
+            }
+
+            if (IsBulldozeToolId(toolId) && hasDeleted && !hasBuild && !hasSemanticUpgradeOrReplace && !hasZone && !hasTerrain && !hasRelocate && !hasAreaDistrict)
             {
                 return GlobalUndoActionKind.Bulldoze;
+            }
+
+            if (hasRelocate && !hasBuild && !hasDeleted && !hasSemanticUpgradeOrReplace && !hasZone && !hasAreaDistrict && !IsTerrainToolId(toolId))
+            {
+                return GlobalUndoActionKind.Relocate;
             }
 
             if (IsUpgradeToolId(toolId) && (hasBuild || hasDeleted || hasSemanticUpgradeOrReplace))
@@ -354,13 +410,13 @@ namespace UndoLastAction
 
             // Incidental adjacent-road adjustment / Combine / same-prefab Replace / Split during road build
             // stays Build (even when accompanied by incidental terrain leveling or auto-demolished roadside assets).
-            if (hasIncidentalNetAdjustment && !hasZone && !IsTerrainToolId(toolId) && !IsBulldozeToolId(toolId))
+            if (hasIncidentalNetAdjustment && !hasZone && !IsTerrainToolId(toolId) && !IsBulldozeToolId(toolId) && !hasRelocate && !hasAreaDistrict)
             {
                 return GlobalUndoActionKind.Build;
             }
 
             // Unreconciled road replacing creates new edges while deleting the old edge.
-            if (hasCreated && hasDeleted && !hasZone && !hasTerrain)
+            if (hasCreated && hasDeleted && !hasZone && !hasTerrain && !hasRelocate && !hasAreaDistrict)
             {
                 return GlobalUndoActionKind.UpgradeReplace;
             }
@@ -371,17 +427,21 @@ namespace UndoLastAction
             if (hasDeleted) domains++;
             if (hasZone) domains++;
             if (hasTerrain) domains++;
+            if (hasRelocate) domains++;
+            if (hasAreaDistrict) domains++;
 
             if (domains == 1)
             {
                 if (hasTerrain) return GlobalUndoActionKind.Terrain;
                 if (hasZone) return GlobalUndoActionKind.Zone;
+                if (hasAreaDistrict) return GlobalUndoActionKind.District;
+                if (hasRelocate) return GlobalUndoActionKind.Relocate;
                 if (hasDeleted) return GlobalUndoActionKind.Bulldoze;
                 return GlobalUndoActionKind.Build;
             }
 
             // Building/road placement may incidentally record terrain leveling; still classify as Build.
-            if (hasBuild && hasTerrain && !hasDeleted && !hasZone && !IsTerrainToolId(toolId))
+            if (hasBuild && hasTerrain && !hasDeleted && !hasZone && !hasRelocate && !hasAreaDistrict && !IsTerrainToolId(toolId))
             {
                 return GlobalUndoActionKind.Build;
             }
@@ -396,7 +456,24 @@ namespace UndoLastAction
             bool hasZone,
             bool hasTerrain)
         {
-            var phases = new List<GlobalUndoExecutionPhase>(6);
+            return PlanExecutionPhases(
+                hasCreated,
+                hasDeleted,
+                hasInPlaceNets,
+                hasInPlaceObjectsOrAreas: false,
+                hasZone,
+                hasTerrain);
+        }
+
+        public static List<GlobalUndoExecutionPhase> PlanExecutionPhases(
+            bool hasCreated,
+            bool hasDeleted,
+            bool hasInPlaceNets,
+            bool hasInPlaceObjectsOrAreas,
+            bool hasZone,
+            bool hasTerrain)
+        {
+            var phases = new List<GlobalUndoExecutionPhase>(7);
             if (hasCreated)
             {
                 phases.Add(GlobalUndoExecutionPhase.DeletingCreated);
@@ -415,6 +492,10 @@ namespace UndoLastAction
             if (hasDeleted)
             {
                 phases.Add(GlobalUndoExecutionPhase.RestoringDeleted);
+            }
+            if (hasInPlaceObjectsOrAreas)
+            {
+                phases.Add(GlobalUndoExecutionPhase.RestoringInPlaceObjectsAndAreas);
             }
             if (hasZone || hasTerrain)
             {
@@ -444,7 +525,9 @@ namespace UndoLastAction
                 hasSemanticUpgradeOrReplace: hasInPlaceUpgradeOrReplace,
                 hasIncidentalNetAdjustment: false,
                 hasZone: hasZone,
-                hasTerrain: hasTerrain);
+                hasTerrain: hasTerrain,
+                hasRelocate: false,
+                hasAreaDistrict: false);
         }
 
         public static bool IsOpenStrokeTrackable(
@@ -455,7 +538,9 @@ namespace UndoLastAction
             bool hasSemanticUpgradeOrReplace,
             bool hasIncidentalNetAdjustment,
             bool hasZone,
-            bool hasTerrain)
+            bool hasTerrain,
+            bool hasRelocate = false,
+            bool hasAreaDistrict = false)
         {
             GlobalUndoActionKind kind = ClassifyActionKind(
                 toolId,
@@ -464,7 +549,9 @@ namespace UndoLastAction
                 hasSemanticUpgradeOrReplace,
                 hasIncidentalNetAdjustment,
                 hasZone,
-                hasTerrain);
+                hasTerrain,
+                hasRelocate,
+                hasAreaDistrict);
             return kind != GlobalUndoActionKind.None && IsKindTracked(in options, kind);
         }
 
@@ -932,6 +1019,8 @@ namespace UndoLastAction
                 case GlobalUndoActionKind.UpgradeReplace: return "upgrade";
                 case GlobalUndoActionKind.Zone: return "zone";
                 case GlobalUndoActionKind.Terrain: return "terrain";
+                case GlobalUndoActionKind.Relocate: return "relocate";
+                case GlobalUndoActionKind.District: return "district";
                 case GlobalUndoActionKind.Mixed: return "mixed";
                 default: return "none";
             }
@@ -965,6 +1054,10 @@ namespace UndoLastAction
                 sb.Append(s.DeletedCount);
                 sb.Append(",\"inPlace\":");
                 sb.Append(s.InPlaceNetCount);
+                sb.Append(",\"relocates\":");
+                sb.Append(s.RelocateCount);
+                sb.Append(",\"districts\":");
+                sb.Append(s.AreaDistrictCount);
                 sb.Append(",\"zones\":");
                 sb.Append(s.ZoneBlockCount);
                 sb.Append(",\"tiles\":");

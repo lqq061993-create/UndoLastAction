@@ -1648,4 +1648,511 @@ internal static partial class HarnessProgram
             Mod.Settings.EnableRedo = origEnableRedo;
         }
     }
+
+    private static void ScenarioBuildingRelocateUndoRedoRoundTrip()
+    {
+        var em = new EntityManager();
+        var globalUndo = new GlobalUndoManager();
+        var delUndo = new SnapshotReplay();
+        var terrainSys = new Game.Simulation.TerrainSystem();
+        var toolSys = new Game.Tools.ToolSystem { activeTool = new Game.Tools.ToolBaseSystem { toolID = "Object Tool" } };
+        CreateGlobalUndoQueries(em, out var tempQ, out var zoneQ, out _, out var createdQ);
+
+        Entity bldPrefab = MakeObjectPrefab(em, 58000);
+        em.AddComponentData(bldPrefab, new Game.Prefabs.BuildingData { m_Flags = Game.Prefabs.BuildingFlags.RequireRoad });
+        Entity upgradeEnt = em.Make(58002);
+
+        float3 posA = new float3(10f, 0f, 20f);
+        quaternion rotA = quaternion.identity;
+        float3 posB = new float3(80f, 0f, 95f);
+        quaternion rotB = quaternion.RotateY(1.2f);
+
+        Entity bld = MakeStaticObject(em, 58010, bldPrefab, posA, building: true);
+        em.AddComponentData(bld, new Game.Common.PseudoRandomSeed { m_Seed = 321 });
+        em.AddComponentData(bld, new Game.Objects.Elevation { m_Elevation = 1.5f, m_Flags = Game.Objects.ElevationFlags.Lowered });
+        em.Buffer(bld, new Game.Buildings.InstalledUpgrade { m_Upgrade = upgradeEnt });
+
+        Entity tempRelocate = MakeStaticObject(em, 58011, bldPrefab, posB, building: true);
+        em.AddComponentData(tempRelocate, new Game.Tools.Temp
+        {
+            m_Original = bld,
+            m_Flags = Game.Tools.TempFlags.Modify | Game.Tools.TempFlags.Essential,
+        });
+
+        UnityEngine.Time.frameCount = 2600;
+        globalUndo.OnPreApply(em, toolSys, delUndo, tempQ, zoneQ);
+        em.Set(bld, new Game.Objects.Transform { m_Position = posB, m_Rotation = rotB });
+        em.DestroyEntity(tempRelocate);
+        globalUndo.OnPostApply(em, createdQ);
+        globalUndo.FlushOpenStroke();
+
+        GlobalUndoTransaction captured = globalUndo.PeekTopTransaction();
+        Check(captured != null && captured.Kind == GlobalUndoActionKind.Relocate &&
+              captured.RelocatePatches.Count == 1 && captured.CreatedEntities.Count == 0 && captured.DeletedSnapshot == null,
+            "scenario 82: captured building relocate as pure Relocate step without delete/create");
+
+        // Undo 1: emits CreationFlags.Relocate back to posA, queues building refresh, preserves InstalledUpgrade
+        Check(globalUndo.StartOrResumeUndo(UndoAssetMask.All, delUndo), "scenario 82: Undo 1 starts");
+        var barrier = new Game.Tools.ToolOutputBarrier();
+        var emittedDefs = new List<Game.Tools.CreationDefinition>();
+        var emittedObjDefs = new List<Game.Tools.ObjectDefinition>();
+        for (int iter = 0; iter < 10; iter++)
+        {
+            barrier.ClearBuffer();
+            bool ticked = globalUndo.TickReplay(em, barrier, terrainSys, null, null, null, delUndo, out bool completed, isLeftHandTraffic: false);
+            if (barrier.CurrentBuffer != null)
+            {
+                emittedDefs.AddRange(ReadEmittedComponents<Game.Tools.CreationDefinition>(barrier.CurrentBuffer));
+                emittedObjDefs.AddRange(ReadEmittedComponents<Game.Tools.ObjectDefinition>(barrier.CurrentBuffer));
+            }
+            if (completed || !ticked) break;
+        }
+        Check(emittedDefs.Count == 1 &&
+              (emittedDefs[0].m_Flags & (Game.Tools.CreationFlags.Permanent | Game.Tools.CreationFlags.Relocate | Game.Tools.CreationFlags.Lowered)) ==
+              (Game.Tools.CreationFlags.Permanent | Game.Tools.CreationFlags.Relocate | Game.Tools.CreationFlags.Lowered) &&
+              emittedDefs[0].m_Original == bld,
+            "scenario 82: Undo 1 emits Permanent|Relocate|Lowered CreationDefinition targeting original building");
+        Check(emittedObjDefs.Count == 1 && math.distancesq(emittedObjDefs[0].m_Position, posA) < 1e-4f &&
+              math.abs(math.dot(emittedObjDefs[0].m_Rotation.value, rotA.value)) > 0.9999f,
+            "scenario 82: Undo 1 emits ObjectDefinition with original posA/rotA");
+
+        var refreshTargets = new List<UndoBuildingRefreshTarget>();
+        Check(globalUndo.TryConsumeInPlaceBuildingRefresh(refreshTargets) && refreshTargets.Count == 1 &&
+              refreshTargets[0].Prefab == bldPrefab && math.distancesq(refreshTargets[0].Position, posA) < 1e-4f,
+            "scenario 82: Undo 1 queues building access refresh target at posA");
+        Check(em.GetBuffer<Game.Buildings.InstalledUpgrade>(bld).Length == 1 &&
+              em.GetBuffer<Game.Buildings.InstalledUpgrade>(bld)[0].m_Upgrade == upgradeEnt,
+            "scenario 82: Undo 1 preserves InstalledUpgrade buffer in-place");
+        Check(globalUndo.CanRedo(UndoAssetMask.All) && globalUndo.RedoHistoryDepth == 1,
+            "scenario 82: Undo 1 populates symmetric Redo stack");
+
+        // Simulate ApplyObjectsSystem applying Undo 1 relocate
+        em.Set(bld, new Game.Objects.Transform { m_Position = posA, m_Rotation = rotA });
+
+        // Redo 1: emits Relocate back to posB
+        Check(globalUndo.StartOrResumeRedo(UndoAssetMask.All, delUndo), "scenario 82: Redo 1 starts");
+        emittedDefs.Clear();
+        emittedObjDefs.Clear();
+        for (int iter = 0; iter < 10; iter++)
+        {
+            barrier.ClearBuffer();
+            bool ticked = globalUndo.TickReplay(em, barrier, terrainSys, null, null, null, delUndo, out bool completed, isLeftHandTraffic: false);
+            if (barrier.CurrentBuffer != null)
+            {
+                emittedDefs.AddRange(ReadEmittedComponents<Game.Tools.CreationDefinition>(barrier.CurrentBuffer));
+                emittedObjDefs.AddRange(ReadEmittedComponents<Game.Tools.ObjectDefinition>(barrier.CurrentBuffer));
+            }
+            if (completed || !ticked) break;
+        }
+        Check(emittedDefs.Count == 1 && (emittedDefs[0].m_Flags & Game.Tools.CreationFlags.Relocate) != 0 &&
+              emittedDefs[0].m_Original == bld && emittedObjDefs.Count == 1 &&
+              math.distancesq(emittedObjDefs[0].m_Position, posB) < 1e-4f,
+            "scenario 82: Redo 1 emits CreationFlags.Relocate back to posB");
+        Check(globalUndo.HistoryDepth == 1 && !globalUndo.CanRedo(UndoAssetMask.All),
+            "scenario 82: Redo 1 restores Undo stack and clears Redo");
+
+        // Simulate ApplyObjectsSystem applying Redo 1 relocate -> Undo 2 moves back to posA
+        em.Set(bld, new Game.Objects.Transform { m_Position = posB, m_Rotation = rotB });
+        Check(globalUndo.StartOrResumeUndo(UndoAssetMask.All, delUndo), "scenario 82: Undo 2 starts");
+        emittedObjDefs.Clear();
+        for (int iter = 0; iter < 10; iter++)
+        {
+            barrier.ClearBuffer();
+            bool ticked = globalUndo.TickReplay(em, barrier, terrainSys, null, null, null, delUndo, out bool completed, isLeftHandTraffic: false);
+            if (barrier.CurrentBuffer != null)
+            {
+                emittedObjDefs.AddRange(ReadEmittedComponents<Game.Tools.ObjectDefinition>(barrier.CurrentBuffer));
+            }
+            if (completed || !ticked) break;
+        }
+        Check(emittedObjDefs.Count == 1 && math.distancesq(emittedObjDefs[0].m_Position, posA) < 1e-4f,
+            "scenario 82: Undo 2 restores posA again");
+    }
+
+    private static void ScenarioBuildingRelocateConflictGuard()
+    {
+        var em = new EntityManager();
+        var globalUndo = new GlobalUndoManager();
+        var delUndo = new SnapshotReplay();
+        var terrainSys = new Game.Simulation.TerrainSystem();
+        var toolSys = new Game.Tools.ToolSystem { activeTool = new Game.Tools.ToolBaseSystem { toolID = "Object Tool" } };
+        CreateGlobalUndoQueries(em, out var tempQ, out var zoneQ, out _, out var createdQ);
+
+        Entity bldPrefab = MakeObjectPrefab(em, 58100);
+        float3 posA = new float3(5f, 0f, 5f);
+        float3 posB = new float3(30f, 0f, 30f);
+        float3 posC = new float3(60f, 0f, 60f);
+
+        Entity bld = MakeStaticObject(em, 58110, bldPrefab, posA, building: true);
+        Entity tRel = MakeStaticObject(em, 58111, bldPrefab, posB, building: true);
+        em.AddComponentData(tRel, new Game.Tools.Temp { m_Original = bld, m_Flags = Game.Tools.TempFlags.Modify });
+
+        UnityEngine.Time.frameCount = 2650;
+        globalUndo.OnPreApply(em, toolSys, delUndo, tempQ, zoneQ);
+        em.Set(bld, new Game.Objects.Transform { m_Position = posB, m_Rotation = quaternion.identity });
+        em.DestroyEntity(tRel);
+        globalUndo.OnPostApply(em, createdQ);
+        globalUndo.FlushOpenStroke();
+
+        // Simulate external Move It / manual relocation to posC
+        em.Set(bld, new Game.Objects.Transform { m_Position = posC, m_Rotation = quaternion.identity });
+
+        Check(globalUndo.StartOrResumeUndo(UndoAssetMask.All, delUndo), "scenario 83: Undo starts");
+        var defs = new List<Game.Tools.CreationDefinition>();
+        ReplayGlobalUndoToCompletion(em, globalUndo, delUndo, terrainSys, defs);
+        var uiSnap = globalUndo.GetSelectiveUiSnapshot(UndoAssetMask.All, delUndo);
+        Check(defs.Count == 0 && uiSnap.FinishedRestoredCount == 0 && uiSnap.FinishedSkippedCount == 1 &&
+              globalUndo.RedoHistoryDepth == 0 &&
+              math.distancesq(em.GetComponentData<Game.Objects.Transform>(bld).m_Position, posC) < 1e-4f,
+            "scenario 83: external relocation triggers conflict skip cleanly with 0 carriers and 0 corrupt Redo");
+    }
+
+    private static void ScenarioDistrictModifyUndoRedoAndConflictGuard()
+    {
+        var em = new EntityManager();
+        var globalUndo = new GlobalUndoManager();
+        var delUndo = new SnapshotReplay();
+        var terrainSys = new Game.Simulation.TerrainSystem();
+        var toolSys = new Game.Tools.ToolSystem { activeTool = new Game.Tools.ToolBaseSystem { toolID = "Area Tool" } };
+        CreateGlobalUndoQueries(em, out var tempQ, out var zoneQ, out _, out var createdQ);
+
+        Entity districtPrefab = MakeAreaPrefab(em, 58200);
+        Entity policyPrefab = em.Make(58201);
+
+        Entity district = em.Make(58210);
+        em.AddComponentData(district, new Game.Prefabs.PrefabRef { m_Prefab = districtPrefab });
+        em.AddComponentData(district, new Game.Areas.Area());
+        em.AddComponentData(district, new Game.Areas.District());
+        em.Buffer(district,
+            new Game.Areas.Node { m_Position = new float3(0f, 0f, 0f) },
+            new Game.Areas.Node { m_Position = new float3(40f, 0f, 0f) },
+            new Game.Areas.Node { m_Position = new float3(40f, 0f, 40f) });
+        em.Buffer(district,
+            new Game.Tools.LocalNodeCache { m_Position = new float3(0f, 0f, 0f), m_ParentMesh = -1 },
+            new Game.Tools.LocalNodeCache { m_Position = new float3(40f, 0f, 0f), m_ParentMesh = -1 },
+            new Game.Tools.LocalNodeCache { m_Position = new float3(40f, 0f, 40f), m_ParentMesh = -1 });
+        em.Buffer(district,
+            new Game.Policies.Policy(policyPrefab, Game.Policies.PolicyFlags.Active, 1.5f));
+
+        // Frame 1 & Frame 2 coalesced vertex drag in Area Tool
+        Entity tArea = em.Make(58211);
+        em.AddComponentData(tArea, new Game.Tools.Temp { m_Original = district, m_Flags = Game.Tools.TempFlags.Modify });
+        toolSys.activeTool.brushing = true;
+        UnityEngine.Time.frameCount = 2700;
+        globalUndo.OnPreApply(em, toolSys, delUndo, tempQ, zoneQ);
+        em.Buffer(district,
+            new Game.Areas.Node { m_Position = new float3(0f, 0f, 0f) },
+            new Game.Areas.Node { m_Position = new float3(60f, 0f, 0f) },
+            new Game.Areas.Node { m_Position = new float3(40f, 0f, 40f) });
+        globalUndo.OnPostApply(em, createdQ);
+
+        UnityEngine.Time.frameCount = 2701;
+        globalUndo.OnPreApply(em, toolSys, delUndo, tempQ, zoneQ);
+        em.Buffer(district,
+            new Game.Areas.Node { m_Position = new float3(0f, 0f, 0f) },
+            new Game.Areas.Node { m_Position = new float3(80f, 0f, 0f) },
+            new Game.Areas.Node { m_Position = new float3(40f, 0f, 40f) });
+        em.Buffer(district,
+            new Game.Tools.LocalNodeCache { m_Position = new float3(0f, 0f, 0f), m_ParentMesh = -1 },
+            new Game.Tools.LocalNodeCache { m_Position = new float3(80f, 0f, 0f), m_ParentMesh = -1 },
+            new Game.Tools.LocalNodeCache { m_Position = new float3(40f, 0f, 40f), m_ParentMesh = -1 });
+        em.DestroyEntity(tArea);
+        globalUndo.OnPostApply(em, createdQ);
+        toolSys.activeTool.brushing = false;
+        globalUndo.FlushOpenStroke();
+
+        GlobalUndoTransaction captured = globalUndo.PeekTopTransaction();
+        Check(captured != null && captured.Kind == GlobalUndoActionKind.District && captured.AreaDistrictChanges.Count == 1,
+            "scenario 84: District vertex drag coalesces into 1 District modify change");
+
+        // Undo -> restores original vertex (40,0,0) and preserves Policy buffer
+        Check(globalUndo.StartOrResumeUndo(UndoAssetMask.All, delUndo), "scenario 84: Undo starts");
+        ReplayGlobalUndoToCompletion(em, globalUndo, delUndo, terrainSys);
+        var restoredNodes = em.GetBuffer<Game.Areas.Node>(district);
+        var restoredCache = em.GetBuffer<Game.Tools.LocalNodeCache>(district);
+        var livePolicies = em.GetBuffer<Game.Policies.Policy>(district);
+        Check(restoredNodes.Length == 3 && math.distancesq(restoredNodes[1].m_Position, new float3(40f, 0f, 0f)) < 1e-4f &&
+              restoredCache.Length == 3 && math.distancesq(restoredCache[1].m_Position, new float3(40f, 0f, 0f)) < 1e-4f,
+            "scenario 84: Undo restores original Node and LocalNodeCache positions in-place");
+        Check(livePolicies.Length == 1 && livePolicies[0].m_Policy == policyPrefab && livePolicies[0].m_Adjustment == 1.5f,
+            "scenario 84: District Policy buffer stays intact in-place");
+        Check(em.HasComponent<Game.Common.Updated>(district) && globalUndo.CanRedo(UndoAssetMask.All),
+            "scenario 84: District marked Updated and Redo populated");
+
+        // Redo -> restores (80,0,0)
+        Check(globalUndo.StartOrResumeRedo(UndoAssetMask.All, delUndo), "scenario 84: Redo starts");
+        ReplayGlobalUndoToCompletion(em, globalUndo, delUndo, terrainSys);
+        Check(math.distancesq(em.GetBuffer<Game.Areas.Node>(district)[1].m_Position, new float3(80f, 0f, 0f)) < 1e-4f &&
+              globalUndo.HistoryDepth == 1,
+            "scenario 84: Redo moves vertex back to (80,0,0) and restores Undo step");
+
+        // Conflict guard: mutate vertex externally to (120,0,0) before Undo 2
+        em.Buffer(district,
+            new Game.Areas.Node { m_Position = new float3(0f, 0f, 0f) },
+            new Game.Areas.Node { m_Position = new float3(120f, 0f, 0f) },
+            new Game.Areas.Node { m_Position = new float3(40f, 0f, 40f) });
+        Check(globalUndo.StartOrResumeUndo(UndoAssetMask.All, delUndo), "scenario 84: conflicted Undo 2 starts");
+        ReplayGlobalUndoToCompletion(em, globalUndo, delUndo, terrainSys);
+        var uiSnap = globalUndo.GetSelectiveUiSnapshot(UndoAssetMask.All, delUndo);
+        Check(uiSnap.FinishedRestoredCount == 0 && uiSnap.FinishedSkippedCount == 1 &&
+              globalUndo.RedoHistoryDepth == 0 &&
+              math.distancesq(em.GetBuffer<Game.Areas.Node>(district)[1].m_Position, new float3(120f, 0f, 0f)) < 1e-4f,
+            "scenario 84: external boundary edit triggers conflict skip without overwriting (120,0,0)");
+    }
+
+    private static void ScenarioOverlayDistrictCreateDeleteUndoRedo()
+    {
+        // Case A: 1.7.0f1 OverlayDistrict Create (seedless!) Undo -> Redo (with policy preservation) -> Undo
+        {
+            var em = new EntityManager();
+            var globalUndo = new GlobalUndoManager();
+            var delUndo = new SnapshotReplay();
+            var terrainSys = new Game.Simulation.TerrainSystem();
+            var toolSys = new Game.Tools.ToolSystem { activeTool = new Game.Tools.ToolBaseSystem { toolID = "Area Tool" } };
+            CreateGlobalUndoQueries(em, out var tempQ, out var zoneQ, out _, out var createdQ);
+            var permCreatedQ = em.CreateEntityQuery(
+                ComponentType.ReadOnly<Game.Common.Created>(),
+                ComponentType.ReadOnly<Game.Prefabs.PrefabRef>(),
+                ComponentType.Exclude<Game.Common.Deleted>(),
+                ComponentType.Exclude<Game.Tools.Temp>());
+
+            Entity overlayPrefab = MakeAreaPrefab(em, 58300);
+            Entity policyPrefab = em.Make(58301);
+
+            Entity park = em.Make(58310);
+            em.AddComponentData(park, new Game.Prefabs.PrefabRef { m_Prefab = overlayPrefab });
+            em.AddComponentData(park, new Game.Areas.Area());
+            em.AddComponentData(park, new Game.Areas.OverlayDistrict());
+            em.Buffer(park,
+                new Game.Areas.Node { m_Position = new float3(10f, 0f, 10f) },
+                new Game.Areas.Node { m_Position = new float3(30f, 0f, 10f) },
+                new Game.Areas.Node { m_Position = new float3(30f, 0f, 30f) });
+            em.AddComponentData(park, new Game.Tools.Temp { m_Flags = Game.Tools.TempFlags.Create });
+
+            UnityEngine.Time.frameCount = 2750;
+            globalUndo.OnPreApply(em, toolSys, delUndo, tempQ, zoneQ);
+            em.RemoveComponent<Game.Tools.Temp>(park);
+            em.AddComponentData(park, new Game.Common.Created());
+            em.AddComponentData(park, new Game.Common.Applied());
+            globalUndo.OnPostApply(em, createdQ);
+            globalUndo.FlushOpenStroke();
+            em.RemoveComponent<Game.Common.Created>(park);
+            em.RemoveComponent<Game.Common.Applied>(park);
+
+            // Simulate player enabling a park policy on the newly created OverlayDistrict before Undoing
+            em.Buffer(park, new Game.Policies.Policy(policyPrefab, Game.Policies.PolicyFlags.Active, 2.0f));
+
+            Check(globalUndo.PeekTopTransaction()?.Kind == GlobalUndoActionKind.District,
+                "scenario 85A: Area Tool OverlayDistrict create records District step");
+
+            // Undo 1: marks park Deleted and snapshots nodes + policy for Redo
+            Check(globalUndo.StartOrResumeUndo(UndoAssetMask.All, delUndo), "scenario 85A: Undo 1 starts");
+            ReplayGlobalUndoToCompletion(em, globalUndo, delUndo, terrainSys);
+            Check(em.HasComponent<Game.Common.Deleted>(park) && globalUndo.CanRedo(UndoAssetMask.All),
+                "scenario 85A: Undo 1 marks seedless OverlayDistrict Deleted and prepares Redo");
+            em.DestroyEntity(park);
+
+            // Redo 1: emits CreationDefinition + Node[] + ExpectArea (seedless!), observes recreated park, restores Policy!
+            Check(globalUndo.StartOrResumeRedo(UndoAssetMask.All, delUndo), "scenario 85A: Redo 1 starts");
+            var barrier = new Game.Tools.ToolOutputBarrier();
+            Entity recreatedPark = Entity.Null;
+            for (int iter = 0; iter < 10; iter++)
+            {
+                barrier.ClearBuffer();
+                UnityEngine.Time.frameCount++;
+                bool ticked = globalUndo.TickReplay(em, barrier, terrainSys, null, null, null, delUndo, out bool completed, isLeftHandTraffic: false);
+                var defs = ReadEmittedComponents<Game.Tools.CreationDefinition>(barrier.CurrentBuffer);
+                if (defs.Count == 1 && defs[0].m_Prefab == overlayPrefab)
+                {
+                    recreatedPark = em.CreateEntity();
+                    em.AddComponentData(recreatedPark, new Game.Prefabs.PrefabRef { m_Prefab = overlayPrefab });
+                    em.AddComponentData(recreatedPark, new Game.Areas.Area());
+                    em.AddComponentData(recreatedPark, new Game.Areas.OverlayDistrict());
+                    em.Buffer(recreatedPark,
+                        new Game.Areas.Node { m_Position = new float3(10f, 0f, 10f) },
+                        new Game.Areas.Node { m_Position = new float3(30f, 0f, 10f) },
+                        new Game.Areas.Node { m_Position = new float3(30f, 0f, 30f) });
+                    em.AddBuffer<Game.Policies.Policy>(recreatedPark);
+                    em.AddComponentData(recreatedPark, new Game.Common.Created());
+                    globalUndo.Remaps.Observe(em, permCreatedQ, UnityEngine.Time.frameCount);
+                }
+                if (completed || !ticked) break;
+            }
+            for (int f = 0; f < 5 && globalUndo.Remaps.HasPending; f++)
+            {
+                UnityEngine.Time.frameCount++;
+                globalUndo.Remaps.Observe(em, permCreatedQ, UnityEngine.Time.frameCount);
+            }
+            Check(recreatedPark != Entity.Null &&
+                  em.GetBuffer<Game.Policies.Policy>(recreatedPark).Length == 1 &&
+                  em.GetBuffer<Game.Policies.Policy>(recreatedPark)[0].m_Policy == policyPrefab,
+                "scenario 85A: Redo 1 recreated seedless OverlayDistrict via ExpectArea and restored Policy buffer");
+
+            // Undo 2: resolves remapped Entity and deletes recreatedPark cleanly
+            Check(globalUndo.StartOrResumeUndo(UndoAssetMask.All, delUndo), "scenario 85A: Undo 2 starts");
+            ReplayGlobalUndoToCompletion(em, globalUndo, delUndo, terrainSys);
+            Check(em.HasComponent<Game.Common.Deleted>(recreatedPark),
+                "scenario 85A: Undo 2 resolves remapped seedless OverlayDistrict and deletes it");
+        }
+
+        // Case B: Bulldoze Tool deletes OverlayDistrict with policies -> Undo recreates + restores Policy -> Redo deletes
+        {
+            var em = new EntityManager();
+            var globalUndo = new GlobalUndoManager();
+            var delUndo = new SnapshotReplay();
+            var terrainSys = new Game.Simulation.TerrainSystem();
+            var toolSys = new Game.Tools.ToolSystem { activeTool = new Game.Tools.ToolBaseSystem { toolID = "Bulldoze Tool" } };
+            CreateGlobalUndoQueries(em, out var tempQ, out var zoneQ, out _, out var createdQ);
+            var permCreatedQ = em.CreateEntityQuery(
+                ComponentType.ReadOnly<Game.Common.Created>(),
+                ComponentType.ReadOnly<Game.Prefabs.PrefabRef>(),
+                ComponentType.Exclude<Game.Common.Deleted>(),
+                ComponentType.Exclude<Game.Tools.Temp>());
+
+            Entity overlayPrefab = MakeAreaPrefab(em, 58400);
+            Entity policyPrefab = em.Make(58401);
+
+            Entity park = em.Make(58410);
+            em.AddComponentData(park, new Game.Prefabs.PrefabRef { m_Prefab = overlayPrefab });
+            em.AddComponentData(park, new Game.Areas.Area());
+            em.AddComponentData(park, new Game.Areas.OverlayDistrict());
+            em.Buffer(park,
+                new Game.Areas.Node { m_Position = new float3(50f, 0f, 50f) },
+                new Game.Areas.Node { m_Position = new float3(70f, 0f, 50f) },
+                new Game.Areas.Node { m_Position = new float3(70f, 0f, 70f) });
+            em.Buffer(park, new Game.Policies.Policy(policyPrefab, Game.Policies.PolicyFlags.Active, 0f));
+
+            // BulkDelete capture must still exclude OverlayDistrict (preserving Scenario 48 invariant)
+            var bulkPlan = Cascade.Plan(em, new[] { park });
+            Check(delUndo.CaptureDetachedSnapshot(em, bulkPlan).TotalCount == 0,
+                "scenario 85B: BulkDelete capture still ignores OverlayDistrict");
+
+            Entity tDel = em.Make(58411);
+            em.AddComponentData(tDel, new Game.Tools.Temp { m_Original = park, m_Flags = Game.Tools.TempFlags.Delete });
+
+            UnityEngine.Time.frameCount = 2800;
+            globalUndo.OnPreApply(em, toolSys, delUndo, tempQ, zoneQ);
+            em.DestroyEntity(park);
+            em.DestroyEntity(tDel);
+            globalUndo.OnPostApply(em, createdQ);
+            globalUndo.FlushOpenStroke();
+
+            Check(globalUndo.PeekTopTransaction()?.Kind == GlobalUndoActionKind.District,
+                "scenario 85B: Bulldoze Tool deleting OverlayDistrict records District step");
+
+            Check(globalUndo.StartOrResumeUndo(UndoAssetMask.All, delUndo), "scenario 85B: Undo starts");
+            var barrier = new Game.Tools.ToolOutputBarrier();
+            Entity rebuiltPark = Entity.Null;
+            for (int iter = 0; iter < 10; iter++)
+            {
+                barrier.ClearBuffer();
+                UnityEngine.Time.frameCount++;
+                bool ticked = globalUndo.TickReplay(em, barrier, terrainSys, null, null, null, delUndo, out bool completed, isLeftHandTraffic: false);
+                var defs = ReadEmittedComponents<Game.Tools.CreationDefinition>(barrier.CurrentBuffer);
+                if (defs.Count == 1 && defs[0].m_Prefab == overlayPrefab)
+                {
+                    rebuiltPark = em.CreateEntity();
+                    em.AddComponentData(rebuiltPark, new Game.Prefabs.PrefabRef { m_Prefab = overlayPrefab });
+                    em.AddComponentData(rebuiltPark, new Game.Areas.Area());
+                    em.AddComponentData(rebuiltPark, new Game.Areas.OverlayDistrict());
+                    em.Buffer(rebuiltPark,
+                        new Game.Areas.Node { m_Position = new float3(50f, 0f, 50f) },
+                        new Game.Areas.Node { m_Position = new float3(70f, 0f, 50f) },
+                        new Game.Areas.Node { m_Position = new float3(70f, 0f, 70f) });
+                    em.AddComponentData(rebuiltPark, new Game.Common.Created());
+                    globalUndo.Remaps.Observe(em, permCreatedQ, UnityEngine.Time.frameCount);
+                }
+                if (completed || !ticked) break;
+            }
+            for (int f = 0; f < 5 && globalUndo.Remaps.HasPending; f++)
+            {
+                UnityEngine.Time.frameCount++;
+                globalUndo.Remaps.Observe(em, permCreatedQ, UnityEngine.Time.frameCount);
+            }
+            Check(rebuiltPark != Entity.Null &&
+                  em.HasBuffer<Game.Policies.Policy>(rebuiltPark) &&
+                  em.GetBuffer<Game.Policies.Policy>(rebuiltPark).Length == 1 &&
+                  em.GetBuffer<Game.Policies.Policy>(rebuiltPark)[0].m_Policy == policyPrefab,
+                "scenario 85B: Undo recreates OverlayDistrict and restores Policy buffer via ExpectArea");
+
+            Check(globalUndo.StartOrResumeRedo(UndoAssetMask.All, delUndo), "scenario 85B: Redo starts");
+            ReplayGlobalUndoToCompletion(em, globalUndo, delUndo, terrainSys);
+            Check(em.HasComponent<Game.Common.Deleted>(rebuiltPark),
+                "scenario 85B: Redo deletes recreated OverlayDistrict");
+        }
+    }
+
+    private static void ScenarioRelocateAndDistrictTrackToggles()
+    {
+        bool origRelocate = Mod.Settings.UndoTrackRelocate;
+        bool origDistrict = Mod.Settings.UndoTrackAreaDistrict;
+        try
+        {
+            var em = new EntityManager();
+            var globalUndo = new GlobalUndoManager();
+            var delUndo = new SnapshotReplay();
+            var toolSys = new Game.Tools.ToolSystem { activeTool = new Game.Tools.ToolBaseSystem { toolID = "Object Tool" } };
+            CreateGlobalUndoQueries(em, out var tempQ, out var zoneQ, out _, out var createdQ);
+
+            Entity bldPrefab = MakeObjectPrefab(em, 58500);
+            Entity bld = MakeStaticObject(em, 58510, bldPrefab, new float3(0f, 0f, 0f), building: true);
+            Entity areaPrefab = MakeAreaPrefab(em, 58501);
+            Entity district = em.Make(58520);
+            em.AddComponentData(district, new Game.Prefabs.PrefabRef { m_Prefab = areaPrefab });
+            em.AddComponentData(district, new Game.Areas.Area());
+            em.AddComponentData(district, new Game.Areas.District());
+            em.Buffer(district,
+                new Game.Areas.Node { m_Position = new float3(0f, 0f, 0f) },
+                new Game.Areas.Node { m_Position = new float3(20f, 0f, 0f) },
+                new Game.Areas.Node { m_Position = new float3(20f, 0f, 20f) });
+
+            Mod.Settings.UndoTrackRelocate = false;
+            Mod.Settings.UndoTrackAreaDistrict = false;
+
+            // Relocate when UndoTrackRelocate=false -> ignored
+            Entity tRel = MakeStaticObject(em, 58511, bldPrefab, new float3(25f, 0f, 0f), building: true);
+            em.AddComponentData(tRel, new Game.Tools.Temp { m_Original = bld, m_Flags = Game.Tools.TempFlags.Modify });
+            UnityEngine.Time.frameCount = 2900;
+            globalUndo.OnPreApply(em, toolSys, delUndo, tempQ, zoneQ);
+            em.Set(bld, new Game.Objects.Transform { m_Position = new float3(25f, 0f, 0f), m_Rotation = quaternion.identity });
+            em.DestroyEntity(tRel);
+            globalUndo.OnPostApply(em, createdQ);
+            globalUndo.FlushOpenStroke();
+            Check(globalUndo.HistoryDepth == 0, "scenario 86: UndoTrackRelocate=false ignores building relocate");
+
+            // District edit when UndoTrackAreaDistrict=false -> ignored
+            toolSys.activeTool.toolID = "Area Tool";
+            Entity tArea = em.Make(58521);
+            em.AddComponentData(tArea, new Game.Tools.Temp { m_Original = district, m_Flags = Game.Tools.TempFlags.Modify });
+            UnityEngine.Time.frameCount = 2910;
+            globalUndo.OnPreApply(em, toolSys, delUndo, tempQ, zoneQ);
+            em.Buffer(district,
+                new Game.Areas.Node { m_Position = new float3(0f, 0f, 0f) },
+                new Game.Areas.Node { m_Position = new float3(40f, 0f, 0f) },
+                new Game.Areas.Node { m_Position = new float3(20f, 0f, 20f) });
+            em.DestroyEntity(tArea);
+            globalUndo.OnPostApply(em, createdQ);
+            globalUndo.FlushOpenStroke();
+            Check(globalUndo.HistoryDepth == 0, "scenario 86: UndoTrackAreaDistrict=false ignores district edit");
+
+            // Build toggle still works while Relocate and District toggles are disabled
+            toolSys.activeTool.toolID = "Object Tool";
+            Entity bldNew = MakeStaticObject(em, 58530, bldPrefab, new float3(50f, 0f, 50f), building: true);
+            em.AddComponentData(bldNew, new Game.Tools.Temp { m_Flags = Game.Tools.TempFlags.Create });
+            UnityEngine.Time.frameCount = 2920;
+            globalUndo.OnPreApply(em, toolSys, delUndo, tempQ, zoneQ);
+            em.RemoveComponent<Game.Tools.Temp>(bldNew);
+            em.AddComponentData(bldNew, new Game.Common.Created());
+            em.AddComponentData(bldNew, new Game.Common.Applied());
+            globalUndo.OnPostApply(em, createdQ);
+            globalUndo.FlushOpenStroke();
+            Check(globalUndo.HistoryDepth == 1 && globalUndo.PeekTopTransaction().Kind == GlobalUndoActionKind.Build,
+                "scenario 86: Build still records cleanly when Relocate and District tracking are off");
+        }
+        finally
+        {
+            Mod.Settings.UndoTrackRelocate = origRelocate;
+            Mod.Settings.UndoTrackAreaDistrict = origDistrict;
+        }
+    }
 }

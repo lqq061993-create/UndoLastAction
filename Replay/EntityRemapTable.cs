@@ -3,6 +3,7 @@ using Colossal.Mathematics;
 using Game.Common;
 using Game.Net;
 using Game.Objects;
+using Game.Policies;
 using Game.Prefabs;
 using Game.Tools;
 using Unity.Collections;
@@ -24,6 +25,7 @@ namespace UndoLastAction
             internal quaternion Rotation;
             internal Bezier4x3? Course;
             internal bool IsArea;
+            internal Policy[] AreaPolicies;
             internal int SubmittedFrame;
             internal Entity Candidate;
             internal bool Ambiguous;
@@ -49,7 +51,7 @@ namespace UndoLastAction
                 Course = curve, SubmittedFrame = UnityEngine.Time.frameCount });
         }
 
-        internal void ExpectArea(Entity original, Entity prefab, int seed, float3 firstNodePos)
+        internal void ExpectArea(Entity original, Entity prefab, int seed, float3 firstNodePos, Policy[] policies = null)
         {
             if (original == Entity.Null) return;
             m_Pending.Add(new Request
@@ -59,6 +61,7 @@ namespace UndoLastAction
                 Seed = unchecked((ushort)seed),
                 Position = firstNodePos,
                 IsArea = true,
+                AreaPolicies = policies,
                 SubmittedFrame = UnityEngine.Time.frameCount,
             });
         }
@@ -99,7 +102,24 @@ namespace UndoLastAction
                 if (frame < request.SubmittedFrame + ObservationFrames) continue;
                 if (!request.Ambiguous && request.Candidate != Entity.Null &&
                     manager.Exists(request.Candidate) && !manager.HasComponent<Deleted>(request.Candidate))
+                {
                     m_Remaps[request.Original] = (request.Candidate, request.Prefab);
+                    if (request.AreaPolicies != null && request.AreaPolicies.Length > 0)
+                    {
+                        DynamicBuffer<Policy> dst = manager.HasBuffer<Policy>(request.Candidate)
+                            ? manager.GetBuffer<Policy>(request.Candidate)
+                            : manager.AddBuffer<Policy>(request.Candidate);
+                        dst.Clear();
+                        for (int p = 0; p < request.AreaPolicies.Length; p++)
+                        {
+                            dst.Add(request.AreaPolicies[p]);
+                        }
+                        if (!manager.HasComponent<Updated>(request.Candidate))
+                        {
+                            manager.AddComponentData(request.Candidate, default(Updated));
+                        }
+                    }
+                }
                 m_Pending.RemoveAt(i);
             }
         }

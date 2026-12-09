@@ -67,6 +67,12 @@ namespace UndoLastAction
         public bool UndoTrackTerrain { get; set; } = true;
 
         [SettingsUISection(TabGeneral, GroupGlobalUndo)]
+        public bool UndoTrackRelocate { get; set; } = true;
+
+        [SettingsUISection(TabGeneral, GroupGlobalUndo)]
+        public bool UndoTrackAreaDistrict { get; set; } = true;
+
+        [SettingsUISection(TabGeneral, GroupGlobalUndo)]
         [SettingsUISlider(min = 1f, max = 20f, step = 1f)]
         public int MaxUndoHistorySteps { get; set; } = 10;
 
@@ -131,6 +137,8 @@ namespace UndoLastAction
             UndoTrackUpgrade = true;
             UndoTrackZone = true;
             UndoTrackTerrain = true;
+            UndoTrackRelocate = true;
+            UndoTrackAreaDistrict = true;
             MaxUndoHistorySteps = GlobalUndoPolicy.DefaultHistoryDepth;
             EnableUndoProgressFx = false;
             UndoBuildings = UndoNetworks = UndoAreas = UndoTrees = UndoProps = UndoDecals = true;

@@ -119,9 +119,14 @@ internal static partial class HarnessProgram
         Run("scenario 79 (Bulldoze and BulkDelete Undo -> Redo -> Undo round-trip via EntityRemapTable)", ScenarioBulldozeAndBulkDeleteRedoRoundTrip);
         Run("scenario 80 (Zone and Terrain Undo -> Redo -> Undo round-trip)", ScenarioZoneAndTerrainUndoRedoRoundTrip);
         Run("scenario 81 (Redo invalidation on new edit, conflict/stop abort safety, and EnableRedo=false guard)", ScenarioRedoInvalidationAndSafetyGuards);
+        Run("scenario 82 (Building relocate in-place Undo -> Redo -> Undo preserves upgrades and queues refresh)", ScenarioBuildingRelocateUndoRedoRoundTrip);
+        Run("scenario 83 (Building relocate conflict guard skips moved building without corrupt Redo)", ScenarioBuildingRelocateConflictGuard);
+        Run("scenario 84 (District vertex modify Undo -> Redo -> Undo preserves Policy buffer and conflict guard)", ScenarioDistrictModifyUndoRedoAndConflictGuard);
+        Run("scenario 85 (1.7.0f1 OverlayDistrict Create & Delete Undo -> Redo preserves policies while BulkDelete ignores districts)", ScenarioOverlayDistrictCreateDeleteUndoRedo);
+        Run("scenario 86 (UndoTrackRelocate and UndoTrackAreaDistrict toggles isolate capture)", ScenarioRelocateAndDistrictTrackToggles);
 
         Console.WriteLine(s_Failures == 0
-            ? "Undo harness: 81 scenarios, " + s_Checks + " checks passed"
+            ? "Undo harness: 86 scenarios, " + s_Checks + " checks passed"
             : "Undo harness: " + s_Failures + " of " + s_Checks + " checks failed");
         return s_Failures == 0 ? 0 : 1;
     }

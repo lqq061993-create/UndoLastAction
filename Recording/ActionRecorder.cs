@@ -65,6 +65,8 @@ namespace UndoLastAction
                 TrackUpgrade = s.UndoTrackUpgrade,
                 TrackZone = s.UndoTrackZone,
                 TrackTerrain = s.UndoTrackTerrain,
+                TrackRelocate = s.UndoTrackRelocate,
+                TrackAreaDistrict = s.UndoTrackAreaDistrict,
                 CoalesceBrushStrokes = s.CoalesceBrushStrokes,
             };
         }
@@ -107,6 +109,7 @@ namespace UndoLastAction
             m_PostApplyFrame = -1;
             m_EntityRemaps.Clear();
             m_PendingInPlaceRefreshNetPositions.Clear();
+            m_PendingInPlaceRefreshBuildings.Clear();
             ClearActiveReplayState(deletionUndo, clearHistory: true);
             m_Notice = string.Empty;
             m_CaptureFailedCount = 0;
@@ -223,7 +226,9 @@ namespace UndoLastAction
                 hasSemanticUpgradeOrReplace: hasSemanticUpgrade,
                 hasIncidentalNetAdjustment: hasIncidental,
                 hasZone: tx.ZoneChanges.Count > 0,
-                hasTerrain: tx.TerrainPatch != null && tx.TerrainPatch.TileCount > 0);
+                hasTerrain: tx.TerrainPatch != null && tx.TerrainPatch.TileCount > 0,
+                hasRelocate: tx.RelocatePatches.Count > 0,
+                hasAreaDistrict: tx.AreaDistrictChanges.Count > 0);
         }
 
         public void FlushOpenStroke()
@@ -349,6 +354,10 @@ namespace UndoLastAction
                     PendingNewTempNodes = new HashSet<Entity>(),
                     PendingOriginalNetMeta = new Dictionary<Entity, InPlaceNetRecord>(),
                     PendingDeletedNetFallbacks = new Dictionary<Entity, SnapshotReplay.DetachedSnapshot>(),
+                    PendingRelocateCandidates = new Dictionary<Entity, InPlaceObjectRelocateRecord>(),
+                    PendingAreaModifyCandidates = new Dictionary<Entity, AreaDistrictChangeRecord>(),
+                    PendingAreaDeleteCandidates = new Dictionary<Entity, AreaDistrictChangeRecord>(),
+                    RecordedAreaDistrictEntities = new HashSet<Entity>(),
                 };
             }
 
@@ -367,9 +376,15 @@ namespace UndoLastAction
                 CaptureTerrainBrushPreApply(em, brushTempQuery, terrainSystem, m_OpenStroke);
             }
 
-            if ((opts.TrackBulldoze || opts.TrackUpgrade || opts.TrackBuild) && hasTemp)
+            if ((opts.TrackBulldoze || opts.TrackUpgrade || opts.TrackBuild || opts.TrackRelocate) && hasTemp)
             {
-                CaptureTempOriginalsPreApply(em, tempQuery, deletionUndo, m_OpenStroke);
+                CaptureTempOriginalsPreApply(em, tempQuery, deletionUndo, m_OpenStroke, in opts);
+            }
+
+            if (opts.TrackAreaDistrict && hasTemp &&
+                (GlobalUndoPolicy.IsAreaToolId(toolId) || GlobalUndoPolicy.IsBulldozeToolId(toolId)))
+            {
+                CaptureAreaDistrictPreApply(em, tempQuery, m_OpenStroke);
             }
         }
 
@@ -418,6 +433,10 @@ namespace UndoLastAction
 
             // 2. Resolve pending deleted/modified originals: unreconciled deleted -> DeletedSnapshot, alive & mutated -> InPlaceNetPatch
             ResolvePendingModifiedOriginals(em, m_OpenStroke, opts, reconciledOriginals, replacedNodeMap);
+
+            // 2B. Confirm relocated objects/buildings and district/area edits
+            ConfirmRelocatePostApply(em, m_OpenStroke, in opts);
+            ConfirmAreaDistrictPostApply(em, createdList, m_OpenStroke, in opts);
 
             // 3. Capture newly created entities from this frame (excluding reconciled surviving adjacent roads)
             if ((opts.TrackBuild || opts.TrackUpgrade) && createdList != null && createdList.Count > 0)
@@ -537,6 +556,8 @@ namespace UndoLastAction
                 TrackUpgrade = opts.TrackUpgrade,
                 TrackZone = opts.TrackZone,
                 TrackTerrain = opts.TrackTerrain,
+                TrackRelocate = opts.TrackRelocate,
+                TrackAreaDistrict = opts.TrackAreaDistrict,
                 ExternalToolYielding = yielding,
                 ExternalToolName = yielding ? (string.IsNullOrEmpty(activeToolId) ? activeToolType : activeToolId) : string.Empty,
                 ActiveStepKind = m_ActiveTx != null ? GlobalUndoPolicy.FormatActionKindCode(m_ActiveTx.Kind) : "none",

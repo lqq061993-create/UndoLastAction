@@ -44,6 +44,10 @@ function formatKindLabel(kind: string, t: (id: string, fallback: string) => stri
             return t("UndoLastAction.GlobalUndoKindZone", "Zoning");
         case "terrain":
             return t("UndoLastAction.GlobalUndoKindTerrain", "Terrain");
+        case "relocate":
+            return t("UndoLastAction.GlobalUndoKindRelocate", "Relocate");
+        case "district":
+            return t("UndoLastAction.GlobalUndoKindDistrict", "District / Area");
         case "mixed":
             return t("UndoLastAction.GlobalUndoKindMixed", "Mixed Action");
         default:
@@ -53,7 +57,12 @@ function formatKindLabel(kind: string, t: (id: string, fallback: string) => stri
 
 function formatEntryDetail(entry: GlobalUndoHistoryEntry, t: (id: string, fallback: string) => string): string {
     const parts: string[] = [];
-    const entityCount = entry.created + entry.deleted + entry.inPlace;
+    const entityCount =
+        (entry.created || 0) +
+        (entry.deleted || 0) +
+        (entry.inPlace || 0) +
+        (entry.relocates || 0) +
+        (entry.districts || 0);
     if (entityCount > 0) {
         parts.push(`${entityCount} ${t("UndoLastAction.GlobalUndoItemsUnit", "items")}`);
     }
@@ -299,6 +308,18 @@ export function GlobalUndoOverlay(): JSX.Element | null {
             label: t("UndoLastAction.GlobalUndoTrackTerrain", "Terrain"),
             enabled: globalUndo.enabled && globalUndo.trackTerrain,
             raw: globalUndo.trackTerrain,
+        },
+        {
+            key: "undoTrackRelocate",
+            label: t("UndoLastAction.GlobalUndoTrackRelocate", "Relocate"),
+            enabled: globalUndo.enabled && globalUndo.trackRelocate,
+            raw: globalUndo.trackRelocate,
+        },
+        {
+            key: "undoTrackAreaDistrict",
+            label: t("UndoLastAction.GlobalUndoTrackAreaDistrict", "District"),
+            enabled: globalUndo.enabled && globalUndo.trackAreaDistrict,
+            raw: globalUndo.trackAreaDistrict,
         },
     ];
 

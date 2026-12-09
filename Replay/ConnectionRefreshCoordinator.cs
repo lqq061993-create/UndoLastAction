@@ -85,7 +85,8 @@ namespace UndoLastAction
         {
             bool hasDelRefresh = snapshots.TryConsumeConnectionRefresh(m_UndoRefreshBuildingTargets, m_UndoRefreshNets);
             bool hasInPlaceRefresh = history.TryConsumeInPlaceNetRefresh(m_UndoRefreshNetPositions);
-            if (hasDelRefresh || hasInPlaceRefresh)
+            bool hasRelocateRefresh = history.TryConsumeInPlaceBuildingRefresh(m_UndoRefreshBuildingTargets);
+            if (hasDelRefresh || hasInPlaceRefresh || hasRelocateRefresh)
             {
                 m_UndoObservationPassesRemaining = MaxUndoAccessRefreshPasses;
                 if (m_UndoRefreshDelayFrames == 0)

@@ -552,6 +552,29 @@ namespace Game.Zones
     public struct Cell : IBufferElementData { public ZoneType m_Zone; public ushort m_State; public short m_Height; }
 }
 
+namespace Game.Policies
+{
+    [Flags]
+    public enum PolicyFlags : byte
+    {
+        Active = 1,
+    }
+
+    public struct Policy : IBufferElementData
+    {
+        public Entity m_Policy;
+        public PolicyFlags m_Flags;
+        public float m_Adjustment;
+
+        public Policy(Entity policy, PolicyFlags flags, float adjustment)
+        {
+            m_Policy = policy;
+            m_Flags = flags;
+            m_Adjustment = adjustment;
+        }
+    }
+}
+
 namespace Game.Tools
 {
     [Flags] public enum CreationFlags : uint
@@ -712,6 +735,12 @@ namespace Game.Tools
         public int m_GroupIndex;
         public int m_Probability;
         public int m_PrefabSubIndex;
+    }
+
+    public struct LocalNodeCache : IBufferElementData
+    {
+        public float3 m_Position;
+        public int m_ParentMesh;
     }
 
     public sealed class ToolOutputBarrier

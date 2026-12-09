@@ -24,6 +24,7 @@ using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using NetElevation = Game.Net.Elevation;
 using NetNode = Game.Net.Node;
+using ObjElevation = Game.Objects.Elevation;
 using GameObject = Game.Objects.Object;
 
 namespace UndoLastAction
@@ -36,11 +37,22 @@ namespace UndoLastAction
             SnapshotReplay deletionUndo,
             GlobalUndoTransaction tx)
         {
+            CaptureTempOriginalsPreApply(em, tempQuery, deletionUndo, tx, GlobalUndoTrackOptions.AllEnabled);
+        }
+
+        private static void CaptureTempOriginalsPreApply(
+            EntityManager em,
+            EntityQuery tempQuery,
+            SnapshotReplay deletionUndo,
+            GlobalUndoTransaction tx,
+            in GlobalUndoTrackOptions opts)
+        {
             var deleteRoots = new List<Entity>();
             var deferredDeleteNetRoots = new List<Entity>();
             var deferredDeleteNetSeen = new HashSet<Entity>();
             var modifiedRoots = new List<Entity>();
             var modifiedSeen = new HashSet<Entity>();
+            bool trackLegacyEntities = opts.TrackBuild || opts.TrackBulldoze || opts.TrackUpgrade;
 
             tx.PendingTempLineage ??= new Dictionary<Entity, TempNetLineage>();
             tx.PendingTempLineage.Clear();
@@ -48,6 +60,8 @@ namespace UndoLastAction
             tx.PendingNewTempNodes.Clear();
             tx.PendingOriginalNetMeta ??= new Dictionary<Entity, InPlaceNetRecord>();
             tx.PendingDeletedNetFallbacks ??= new Dictionary<Entity, SnapshotReplay.DetachedSnapshot>();
+            tx.PendingRelocateCandidates ??= new Dictionary<Entity, InPlaceObjectRelocateRecord>();
+            tx.PendingRelocateCandidates.Clear();
 
             using (NativeArray<Entity> temps = tempQuery.ToEntityArray(Allocator.Temp))
             {
@@ -108,13 +122,30 @@ namespace UndoLastAction
                     bool isNetOrig = isOrigEdge || isOrigNode;
                     bool isDelete = (temp.m_Flags & TempFlags.Delete) != 0;
                     bool isModifyOrUpgrade = (temp.m_Flags & (TempFlags.Replace | TempFlags.Modify | TempFlags.Upgrade | TempFlags.Combine)) != 0;
-                    if (!isNetOrig)
+                    bool isParentOnly = !isNetOrig && (temp.m_Flags & TempFlags.Parent) != 0 && !isDelete && !isModifyOrUpgrade;
+                    if (isParentOnly)
                     {
-                        bool isParentOnly = (temp.m_Flags & TempFlags.Parent) != 0 && !isDelete && !isModifyOrUpgrade;
-                        if (isParentOnly)
+                        continue;
+                    }
+
+                    if (opts.TrackRelocate && !isNetOrig && !isDelete &&
+                        (temp.m_Flags & TempFlags.Replace) == 0 &&
+                        em.HasComponent<Game.Objects.Transform>(orig) &&
+                        em.HasComponent<PrefabRef>(orig))
+                    {
+                        bool isRelocateTarget =
+                            em.HasComponent<Building>(orig) ||
+                            em.HasComponent<Game.Buildings.ServiceUpgrade>(orig) ||
+                            (!em.HasComponent<Owner>(orig) && em.HasComponent<GameObject>(orig));
+                        if (isRelocateTarget)
                         {
-                            continue;
+                            TryCaptureRelocateCandidate(em, orig, tx);
                         }
+                    }
+
+                    if (!trackLegacyEntities)
+                    {
+                        continue;
                     }
 
                     if (isNetOrig)
@@ -142,7 +173,9 @@ namespace UndoLastAction
                             deleteRoots.Add(orig);
                         }
                     }
-                    else if ((isNetOrig || isModifyOrUpgrade) && modifiedSeen.Add(orig))
+                    else if ((isNetOrig || isModifyOrUpgrade) &&
+                             (isNetOrig || (temp.m_Flags & TempFlags.Replace) != 0) &&
+                             modifiedSeen.Add(orig))
                     {
                         modifiedRoots.Add(orig);
                     }
@@ -344,6 +377,65 @@ namespace UndoLastAction
             {
                 tx.PendingModifiedInPlace[orig] = rec;
             }
+        }
+
+        private static void TryCaptureRelocateCandidate(EntityManager em, Entity orig, GlobalUndoTransaction tx)
+        {
+            if (orig == Entity.Null || tx.CapturedDeletedOriginals.Contains(orig))
+            {
+                return;
+            }
+
+            tx.PendingRelocateCandidates ??= new Dictionary<Entity, InPlaceObjectRelocateRecord>();
+            if (tx.PendingRelocateCandidates.ContainsKey(orig))
+            {
+                return;
+            }
+
+            if (tx.RelocatePatches.TryGetValue(orig, out InPlaceObjectRelocateRecord existingPatch))
+            {
+                // Preserve earliest pre-stroke pose in coalesced drags; ConfirmRelocatePostApply updates Expected*.
+                tx.PendingRelocateCandidates[orig] = existingPatch;
+                return;
+            }
+
+            if (!IsAlivePermanent(em, orig) || !em.HasComponent<Game.Objects.Transform>(orig) || !em.HasComponent<PrefabRef>(orig))
+            {
+                return;
+            }
+
+            var tr = em.GetComponentData<Game.Objects.Transform>(orig);
+            bool hasOwner = em.HasComponent<Owner>(orig);
+            Entity ownerEnt = hasOwner ? em.GetComponentData<Owner>(orig).m_Owner : Entity.Null;
+            bool hasBld = em.HasComponent<Building>(orig);
+            Entity origRoadEdge = hasBld ? em.GetComponentData<Building>(orig).m_RoadEdge : Entity.Null;
+            bool hasElev = em.HasComponent<ObjElevation>(orig);
+            ObjElevation elev = hasElev ? em.GetComponentData<ObjElevation>(orig) : default;
+            bool hasAttached = em.HasComponent<Game.Objects.Attached>(orig);
+            Entity attachedParent = hasAttached ? em.GetComponentData<Game.Objects.Attached>(orig).m_Parent : Entity.Null;
+            bool hasColorVar = em.HasComponent<MeshColorVariation>(orig);
+            byte colorVar = hasColorVar ? em.GetComponentData<MeshColorVariation>(orig).m_Number : (byte)0;
+            int seed = em.HasComponent<PseudoRandomSeed>(orig) ? em.GetComponentData<PseudoRandomSeed>(orig).m_Seed : 0;
+
+            tx.PendingRelocateCandidates[orig] = new InPlaceObjectRelocateRecord
+            {
+                Entity = orig,
+                Prefab = em.GetComponentData<PrefabRef>(orig).m_Prefab,
+                HasOwner = hasOwner,
+                OwnerEntity = ownerEnt,
+                HasBuilding = hasBld,
+                OriginalRoadEdge = origRoadEdge,
+                Seed = seed,
+                HasColorVariation = hasColorVar,
+                ColorVariationNumber = colorVar,
+                TargetPosition = tr.m_Position,
+                TargetRotation = tr.m_Rotation,
+                TargetHasElevation = hasElev,
+                TargetElevation = elev.m_Elevation,
+                TargetElevationFlags = elev.m_Flags,
+                TargetHasAttached = hasAttached,
+                TargetAttachedParent = attachedParent,
+            };
         }
     }
 

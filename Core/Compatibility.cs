@@ -23,6 +23,7 @@ namespace UndoLastAction
                 "Game.Tools.ApplyObjectsSystem", "Game.Tools.ApplyNetSystem", "Game.Tools.ApplyAreasSystem",
                 "Game.Tools.ApplyZonesSystem", "Game.Tools.ApplyBrushesSystem", "Game.Tools.Brush",
                 "Game.Prefabs.TerraformingData", "Game.Simulation.TerrainSystem",
+                "Game.Areas.District", "Game.Areas.OverlayDistrict", "Game.Areas.Node", "Game.Policies.Policy",
             },
             new[]
             {
@@ -36,6 +37,7 @@ namespace UndoLastAction
                 "Game.Tools.ToolOutputBarrier", "Game.Prefabs.PrefabRef", "Game.Net.SubNet",
                 "Game.Net.LocalConnect", "Game.Net.ConnectedNode", "Game.Net.SubReplacement",
                 "Game.Areas.SurfaceLayerData", "Game.Net.NetCustomColorVariation", "Game.Rendering.MeshColorVariation",
+                "Game.Tools.LocalNodeCache",
             },
             new[]
             {

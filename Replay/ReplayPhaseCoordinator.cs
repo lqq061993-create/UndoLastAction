@@ -196,9 +196,11 @@ namespace UndoLastAction
 
             int createdWork = top.CreatedEntities.Count;
             int inPlaceWork = top.InPlaceNetPatches.Count;
+            int relocateWork = top.RelocatePatches.Count;
+            int areaDistrictWork = top.AreaDistrictChanges.Count;
             int zoneWork = top.ZoneChanges.Count;
             int terrainWork = top.TerrainTileCount;
-            int totalWork = createdWork + delWork + inPlaceWork + zoneWork + terrainWork;
+            int totalWork = createdWork + delWork + inPlaceWork + relocateWork + areaDistrictWork + zoneWork + terrainWork;
             if (totalWork <= 0)
             {
                 return false;
@@ -233,11 +235,13 @@ namespace UndoLastAction
             m_ActiveWaitFrames = 0;
             m_ActiveDeletedSubTotal = delWork;
             m_PendingInPlaceRefreshNetPositions.Clear();
+            m_PendingInPlaceRefreshBuildings.Clear();
 
             m_ActivePhases = GlobalUndoPolicy.PlanExecutionPhases(
                 hasCreated: createdWork > 0,
                 hasDeleted: delWork > 0,
                 hasInPlaceNets: inPlaceWork > 0,
+                hasInPlaceObjectsOrAreas: (relocateWork + areaDistrictWork) > 0,
                 hasZone: zoneWork > 0,
                 hasTerrain: terrainWork > 0);
             m_ActivePhaseIndex = 0;
@@ -322,6 +326,7 @@ namespace UndoLastAction
             if (clearPendingRefresh)
             {
                 m_PendingInPlaceRefreshNetPositions.Clear();
+                m_PendingInPlaceRefreshBuildings.Clear();
             }
             if (clearHistory && deletionUndo != null)
             {
@@ -495,6 +500,27 @@ namespace UndoLastAction
                     {
                         m_ActiveWaitFrames--;
                         return true;
+                    }
+                    m_ActivePhaseIndex++;
+                    break;
+                }
+
+                case GlobalUndoExecutionPhase.RestoringInPlaceObjectsAndAreas:
+                {
+                    EntityCommandBuffer ecb = barrier.CreateCommandBuffer();
+                    if (m_ActiveTx.RelocatePatches.Count > 0)
+                    {
+                        ExecuteInPlaceObjectsPhase(em, ecb, m_ActiveTx, m_PendingInverseTx, m_EntityRemaps,
+                            m_PendingInPlaceRefreshBuildings, out int rRestored, out int rSkipped);
+                        m_ActiveCompletedWork += rRestored;
+                        m_ActiveSkippedWork += rSkipped;
+                    }
+                    if (m_ActiveTx.AreaDistrictChanges.Count > 0)
+                    {
+                        ExecuteAreaDistrictPhase(em, ecb, m_ActiveTx, m_PendingInverseTx, m_EntityRemaps,
+                            out int aRestored, out int aSkipped);
+                        m_ActiveCompletedWork += aRestored;
+                        m_ActiveSkippedWork += aSkipped;
                     }
                     m_ActivePhaseIndex++;
                     break;

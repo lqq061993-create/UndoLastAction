@@ -88,6 +88,31 @@ internal static class PolicyTests
             !GlobalUndoPolicy.CanCoalesceStroke("Net Tool", false, true) &&
             !GlobalUndoPolicy.CanCoalesceStroke("Bulldoze Tool", false, true),
             "Discrete clicks in Object, Net, and Bulldoze tools stay separate undo steps.");
+
+        Check(GlobalUndoPolicy.IsAreaToolId("Area Tool") && !GlobalUndoPolicy.IsAreaToolId("Net Tool"),
+            "Area tool detection recognizes CS2 Area Tool.");
+        Check(GlobalUndoPolicy.ClassifyActionKind("Object Tool", false, false, false, false, false, false, hasRelocate: true, hasAreaDistrict: false) == GlobalUndoActionKind.Relocate &&
+            GlobalUndoPolicy.ClassifyActionKind("Object Tool", false, false, false, false, false, true, hasRelocate: true, hasAreaDistrict: false) == GlobalUndoActionKind.Relocate &&
+            GlobalUndoPolicy.ClassifyActionKind("Area Tool", false, false, false, false, false, false, hasRelocate: false, hasAreaDistrict: true) == GlobalUndoActionKind.District,
+            "Relocate (with optional incidental terrain) and District classify cleanly.");
+        Check(GlobalUndoPolicy.FormatActionKindCode(GlobalUndoActionKind.Relocate) == "relocate" &&
+            GlobalUndoPolicy.FormatActionKindCode(GlobalUndoActionKind.District) == "district",
+            "FormatActionKindCode formats relocate and district.");
+        var optsNoRelocate = GlobalUndoTrackOptions.AllEnabled;
+        optsNoRelocate.TrackRelocate = false;
+        var optsNoDistrict = GlobalUndoTrackOptions.AllEnabled;
+        optsNoDistrict.TrackAreaDistrict = false;
+        Check(!GlobalUndoPolicy.IsKindTracked(optsNoRelocate, GlobalUndoActionKind.Relocate) &&
+            GlobalUndoPolicy.IsKindTracked(optsNoRelocate, GlobalUndoActionKind.District) &&
+            !GlobalUndoPolicy.IsKindTracked(optsNoDistrict, GlobalUndoActionKind.District) &&
+            GlobalUndoPolicy.IsKindTracked(optsNoDistrict, GlobalUndoActionKind.Relocate),
+            "TrackRelocate and TrackAreaDistrict toggles isolate Relocate and District tracking.");
+        var phases = GlobalUndoPolicy.PlanExecutionPhases(true, true, true, hasInPlaceObjectsOrAreas: true, true, true);
+        int delIdx = phases.IndexOf(GlobalUndoExecutionPhase.RestoringDeleted);
+        int inPlaceObjIdx = phases.IndexOf(GlobalUndoExecutionPhase.RestoringInPlaceObjectsAndAreas);
+        int zoneIdx = phases.IndexOf(GlobalUndoExecutionPhase.RestoringZoneAndTerrain);
+        Check(inPlaceObjIdx > delIdx && inPlaceObjIdx < zoneIdx,
+            "RestoringInPlaceObjectsAndAreas executes after RestoringDeleted and before RestoringZoneAndTerrain.");
     }
 
     private static void VerifySettings()
@@ -186,12 +211,16 @@ internal static class PolicyTests
             "Dialog tracking is independent of city HUD mutations and cleans up its timer.");
         string ui = File.ReadAllText(Path.Combine(root, "ui/src/mods/undo-ui.tsx"));
         Check(bindings.Contains("GROUP = \"undolastaction\"") && bindings.Contains("globalUndoTrackTerrain") &&
+            bindings.Contains("globalUndoTrackRelocate") && bindings.Contains("globalUndoTrackAreaDistrict") &&
             bindings.Contains("canRedo") && bindings.Contains("redoHistoryDepth") &&
             !bindings.Contains("marqueedelete") && !bindings.Contains("filterBuildings") && !bindings.Contains("colorPalette"),
-            "Bindings are isolated to this mod and expose terrain tracking and Redo state.");
-        Check(hud.Contains("GlobalUndoTrackTerrain") && hud.Contains("globalUndo.trackTerrain") && hud.Contains("entry.tiles") &&
+            "Bindings are isolated to this mod and expose terrain, relocate, district tracking and Redo state.");
+        Check(hud.Contains("GlobalUndoTrackTerrain") && hud.Contains("GlobalUndoTrackRelocate") &&
+            hud.Contains("GlobalUndoTrackAreaDistrict") && hud.Contains("globalUndo.trackRelocate") &&
+            hud.Contains("globalUndo.trackAreaDistrict") && hud.Contains("entry.tiles") &&
+            hud.Contains("entry.relocates") && hud.Contains("entry.districts") &&
             hud.Contains("GlobalRedoBtn") && hud.Contains("redoLastAction"),
-            "Global undo HUD exposes terrain tracking, Redo button, and reads serialized tile counts.");
+            "Global undo HUD exposes relocate/district tracking, Redo button, and reads serialized counts.");
         Check(entry.Contains("append(\"GameTopLeft\"") && entry.Contains("append(\"Game\"") &&
             !entry.Contains("extend("), "UI mounts only the independent HUD.");
         Check(ui.Contains("Creation requests submitted") && ui.Contains("UndoStalled") &&
