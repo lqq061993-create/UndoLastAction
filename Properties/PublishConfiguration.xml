@@ -1,5 +1,5 @@
 <Publish>
-  <ModId Value="" />
+  <ModId Value="171545" />
   <DisplayName Value="撤回上一步（测试版）" />
   <ShortDescription Value="批量删除模组的独立子 Mod（测试版，新增多项撤回/重做功能，AI 制作）。请勿与旧版自带撤回的批量删除模组重复订阅。" />
   <LongDescription>**撤回上一步（测试版）· Undo Last Action (Beta)**

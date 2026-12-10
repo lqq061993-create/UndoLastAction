@@ -7,7 +7,7 @@
 **《城市：天际线 II》（*Cities: Skylines II*）独立全局撤回与重做模组 · v0.1**  
 **纯 ECS 架构 · 零 Harmony 注入 · 原生管线安全回放**
 
-[English Documentation](README.en.md)
+[Paradox Mods 页面 (ID: 171545)](https://mods.paradoxplaza.com/mods/171545/Windows) · [English Documentation](README.en.md)
 
 </div>
 

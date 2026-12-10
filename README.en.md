@@ -7,7 +7,7 @@
 **Standalone Global Undo & Redo Mod for *Cities: Skylines II* · v0.1**  
 **Pure ECS Architecture · Zero Harmony Patching · Native Pipeline Replay**
 
-[简体中文说明](README.md)
+[Paradox Mods (ID: 171545)](https://mods.paradoxplaza.com/mods/171545/Windows) · [简体中文说明](README.md)
 
 </div>
 
