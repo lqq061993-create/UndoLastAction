@@ -1,9 +1,9 @@
 {
   "id": "UndoLastAction",
-  "displayName": "撤回上一步",
+  "displayName": "撤回上一步（测试版）",
   "author": "DaFeiYu × HaJiMi × GPT",
-  "version": "1.0.0",
-  "description": "《城市：天际线 II》独立撤回模组。通过左上角历史面板或 Ctrl+Z 撤回建造、拆除、升级替换和分区涂刷。可联动支持撤回接口的批量拆除模组，按建筑、管网、地表、树木、摆件和贴花选择恢复。",
+  "version": "0.1",
+  "description": "《城市：天际线 II》独立全局撤回与重做模组（批量删除模组的子 Mod 测试版，AI 制作）。请勿与旧版内置撤回的批量删除模组重复订阅。",
   "isCodeMod": true,
   "dependencies": []
 }

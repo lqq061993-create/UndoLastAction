@@ -10,8 +10,8 @@ namespace UndoLastAction
     public sealed class Mod : IMod
     {
         public const string ModName = "UndoLastAction";
-        public const string DisplayName = "撤回上一步";
-        public const string ModVersion = "1.0.0";
+        public const string DisplayName = "撤回上一步（测试版）";
+        public const string ModVersion = "0.1";
         internal static Settings Settings { get; private set; }
         internal static bool RuntimeActive { get; private set; }
         internal static UndoReplaySystem Replay { get; set; }

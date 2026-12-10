@@ -1,64 +1,86 @@
-# UndoLastAction
+<div align="center">
 
-A standalone global Undo & Redo mod for *Cities: Skylines II*.  
-Built on a **pure ECS, zero-Harmony architecture**, using native `ToolOutputBarrier`, `CreationDefinition`, and in-place ECS transaction replay for safe `Ctrl+Z` Undo and symmetric `Ctrl+Y` Redo.
+<img src="Properties/Thumbnail.png" alt="Undo Last Action (Beta) Preview" width="320" />
 
-> 简体中文说明：[README.md](README.md)
+# Undo Last Action (Beta) · 撤回上一步（测试版）
+
+**Standalone Global Undo & Redo Mod for *Cities: Skylines II* · v0.1**  
+**Pure ECS Architecture · Zero Harmony Patching · Native Pipeline Replay**
+
+[简体中文说明](README.md)
+
+</div>
 
 ---
 
-## Feature Matrix
+## ⚠️ Important Notes & AI Disclosure
+
+> **1. Split Sub-Mod Notice (Do NOT Double-Subscribe)**  
+> This mod is the standalone **Beta sub-mod** split out from **Bulk Delete**, rebuilt with an upgraded replay core and major new Undo/Redo features.  
+> **Do NOT subscribe to both the legacy Bulk Delete mod (with built-in undo) and this mod at the same time**, as their hotkeys and replay pipelines will conflict. Compatible split versions of Bulk Delete integrate automatically via the bridge interface.
+>
+> **2. AI-Assisted Creation & Beta Risk Notice**  
+> All C# code, React/Cohtml UI, automated tests, preview artwork, and documentation in this mod were created with **AI collaboration (Gemini / GPT)**.  
+> This is an early **v0.1 Beta** release — please **back up important saves** before testing. Static asset undo submits native rebuild requests and **does not restore simulation state** (households, jobs, economy, vehicles, or citizens). Always rely on save games for critical rollbacks.
+
+---
+
+## 1. Feature Matrix
 
 | Category | Supported Operations | Implementation Highlights | Setting (Default) |
 | :--- | :--- | :--- | :---: |
-| **Build** | Buildings, roads, trees, props, decals | Safely deletes newly created entities and refreshes adjacent intersections & road connections | `UndoTrackBuild` (`true`) |
-| **Bulldoze** | Buildings, roads, attached assets | Whole-building 2-frame native `Temp -> ApplyTool` pipeline preserving sidewalks, vehicle access & sub-nets | `UndoTrackBulldoze` (`true`) |
-| **Upgrade & Traffic Rules (`Upgrade` / `ServiceUpgrade`)** | Road upgrades/replacements, trees/wide sidewalks/sound barriers, traffic lights/crosswalks/stop signs/turn bans/roundabouts/one-way reversal, physical & non-physical building upgrades | Zero-flicker in-place node/edge restore; deleting a building upgrade refreshes parent `InstalledUpgrade` | `UndoTrackUpgrade` (`true`) |
-| **Zoning (`Zone`)** | Continuous zone painting & erasing | First-Write-Wins stroke coalescing for single-step Undo/Redo | `UndoTrackZone` (`true`) |
-| **Terrain** | Shift/level/soften/slope height brushes | Compact per-tile dirty sub-rect differential storage (First-Write-Wins), increasing capacity 2–3× within the 32 MB budget | `UndoTrackTerrain` (`true`) |
-| **Relocate** | In-place relocation of buildings, upgrades & standalone objects | Rigid-body transforms the full sub-object/sub-net/sub-area hierarchy without ghost duplicates | `UndoTrackRelocate` (`true`) |
-| **Districts & Park Areas (`District`)** | `District` / `OverlayDistrict` create, reshape & delete | Preserves polygon nodes, `LocalNodeCache`, and district `Policy` buffers | `UndoTrackAreaDistrict` (`true`) |
-| **Surfaces, Lots & Spaces (`SurfaceArea`)** | `Surface` / `Lot` / `Extractor` / `Space` create, reshape & delete | Preserves `SurfaceLayerData`; owned industry lots only track vertex `Modify` so parent buildings are never double-recorded | `UndoTrackSurfacesAndLots` (`true`) |
-| **Transport Routes (`Route`)** | Bus, tram, metro, train & cargo route create, edit & delete | Replays through native `GenerateRoutesSystem -> ApplyRoutesSystem`, gracefully degrading if intermediate stops were demolished | `UndoTrackRoutes` (`true`) |
-| **Style / Policy / Name (`Metadata`)** | Route color, vehicle models, route modifiers, district policies & custom renames | Watches only `ToolSystem.selected` with 15-frame debounce (zero full-map scans; zero cost when off) | `UndoTrackRouteStyle` (`false`) / `UndoTrackPoliciesAndNames` (`false`) |
-| **Spatial Parallel Building Batching** | High-throughput bulk restore for ≥6 buildings | Groups buildings >64m apart on distinct road edges up to 8 per `Temp -> ApplyTool` wave (5–8× faster) | `EnableSpatialBuildingBatching` (`false`) |
-| **Bulk Delete Bridge (`BulkDelete`)** | Compatible bulk-deletion mods | Supports selective category restore (Buildings, Networks, Areas, Trees, Props, Decals) | Always enabled |
+| **Build** | Buildings, roads, trees, props, decals | Safely deletes newly created entities while road lineage reconciliation preserves adjacent junctions without flicker | `UndoTrackBuild` (`true`) |
+| **Bulldoze** | Single/multiple buildings, roads, attached assets | **Whole-building 2-frame native `Temp -> ApplyTool` pipeline** so CS2 natively wires sub-nets, sub-areas, sidewalks & vehicle access | `UndoTrackBulldoze` (`true`) |
+| **Upgrade & Intersection Rules (`Upgrade` / `ServiceUpgrade`)** | Road upgrades/replacements, roadside trees/wide sidewalks/sound barriers (`SubReplacement`), traffic lights/crosswalks/stop signs/turn bans/**roundabouts (`Roundabout`)**/one-way reversal, physical & non-physical building upgrades | Zero-flicker in-place node/edge restore with immediate `ConnectedEdge` refresh; deleting a building upgrade refreshes parent `InstalledUpgrade` | `UndoTrackUpgrade` (`true`) |
+| **Zoning (`Zone`)** | Continuous zone painting & erasing | First-Write-Wins stroke coalescing for single-step Undo & symmetric Redo | `UndoTrackZone` (`true`) |
+| **Terrain** | Shift, level, soften & slope height brushes | **Compact per-tile dirty sub-rect differential storage** (auto-promotes >75% dirty tiles to full 64×64) with 32 MB budget & partial GPU sync (2–3× history capacity) | `UndoTrackTerrain` (`true`) |
+| **Relocate** | In-place relocation of buildings, upgrades & standalone objects | Rigid-body transforms the full sub-object / sub-net / sub-area hierarchy with zero ghost clones and external-move conflict guard | `UndoTrackRelocate` (`true`) |
+| **Districts & Park Areas (`District`)** | `District` / `OverlayDistrict` create, reshape & delete | Preserves polygon nodes, `LocalNodeCache`, and `Policy` buffers | `UndoTrackAreaDistrict` (`true`) |
+| **Surfaces, Lots & Spaces (`SurfaceArea`)** | `Surface` / `Lot` / `Extractor` / `Space` create, reshape & delete | Preserves `SurfaceLayerData`; owned industry lots only track vertex `Modify` so parent building demolition never double-records them; coalesces `Area Tool` vertex drags | `UndoTrackSurfacesAndLots` (`true`) |
+| **Transport Routes (`Route`)** | Bus, tram, metro, train & cargo route create, edit & delete | Replays through native `GenerateRoutesSystem -> ApplyRoutesSystem`, preserving route color and degrading gracefully if intermediate stops were demolished | `UndoTrackRoutes` (`true`) |
+| **Bulk Delete Bridge (`BulkDelete`)** | Compatible bulk-deletion mods | Selective 6-category restore (Buildings, Networks, Areas, Trees, Props, Decals) with Pause/Resume/Stop | Always enabled |
+| **Route Style, Policies & Custom Names (`Metadata`)** | Route color, vehicle models, route modifiers, district policies & custom renames | **Zero-cost opt-in watcher**: observes only `ToolSystem.selected` with 15-frame debounce and instant selection-switch flush (zero cost when off) | `UndoTrackRouteStyle` (`false`) / `UndoTrackPoliciesAndNames` (`false`) |
+| **Spatial Parallel Building Batching** | High-throughput bulk restore for ≥6 buildings | Groups buildings **>64m** apart on distinct streets up to **8 per `Temp -> ApplyTool` wave** (5–8× faster on 200-building restores) | `EnableSpatialBuildingBatching` (`false`) |
 
 ---
 
-## Shortcuts & HUD Features
+## 2. Shortcuts & HUD
 
-- **`Ctrl+Z`**: Undo last action (or resume paused replay)
-- **`Ctrl+Y`**: Redo most recently undone action (cleared on any new action)
-- **Top-Left Button**: Left-click opens the history popover; right-click triggers immediate Undo
-- **Localized Asset Labels**: History entries resolve localized asset names once on finalize (e.g., `Build · Elementary School`)
-- **Camera Jump & Optional Preview Overlay**: Double-click any row or click the target button to focus the camera; enabling `EnableHistoryPreviewOverlay` (off by default, zero overlay cost when off) highlights affected bounds on hover
-- **Jump-to-Step Multi-Step Undo**: Entries #2–#20 include an inline-confirmed rewind button to undo sequentially back through a chosen step, pushing symmetric Redo entries and hard-braking immediately on any road conflict or Pause/Stop
-- **Non-Blocking Top Toast**: Shows a 1.8s `pointer-events: none` pill toast after `Ctrl+Z` / `Ctrl+Y` when the panel is closed (`EnableUndoToast`, on by default)
-- **Readable Skip Reasons**: Clearly surfaces missing transit stops, road network conflicts, moved targets, and occupied lots
+| Action | Shortcut / Trigger | Notes |
+| :--- | :--- | :--- |
+| **Undo** | `Ctrl+Z` / Right-click top-left button | Undoes the latest step or resumes a paused replay |
+| **Redo** | `Ctrl+Y` / Redo button in popover | Re-applies the most recently undone step (cleared on any new action) |
+| **History Popover** | Left-click top-left button (`Esc` to close) | Shows 1–20 steps with localized asset names, counts, and quick category toggles |
+| **Camera Focus** | Double-click row / click `⌖` | Smoothly focuses the gameplay camera on that step's affected location |
+| **Jump-to-Step Undo** | Click `↩` on entries #2–#20 + inline confirm | Sequentially undoes back through the selected step, pushing symmetric Redo entries and hard-braking immediately on any road conflict or Pause/Stop |
+| **Bounds Preview (Opt-in)** | `EnableHistoryPreviewOverlay` (off by default) | Zero overlay cost when off; draws projected dashed bounds when hovering history entries |
+| **Compact Top Toast** | `EnableUndoToast` (on by default) | Non-blocking (`pointer-events: none`) 1.8s pill toast on `Ctrl+Z` / `Ctrl+Y` when the panel is closed, including readable skip reasons |
 
 ---
 
-## Third-Party Mod Compatibility
+## 3. Third-Party Mod Compatibility
 
 | Mod | Policy | Notes |
 | :--- | :--- | :--- |
-| **Move It** | Auto-yield `Ctrl+Z` | Yields shortcut and pauses capture while Move It is active so Move It's own undo stack stays clean |
-| **Anarchy** | Compatible | 2-frame rebuild pipeline strips `Warning` / `Error` components so overlapping placements undo cleanly |
-| **Line Tool** | Compatible + Coalescing | Recognized for continuous brush coalescing when `CoalesceBrushStrokes` is enabled |
+| **Move It** | Auto-yield `Ctrl+Z` | Yields shortcut and pauses capture while Move It is active |
+| **Anarchy** | Compatible | 2-frame rebuild pipeline strips `Warning` / `Error` so overlapping assets undo cleanly |
+| **Line Tool** | Compatible + Coalescing | Recognized for multi-frame brush coalescing when `CoalesceBrushStrokes` is enabled |
 | **Road Builder** | Compatible | Preserves custom road prefabs and in-place composition flags |
 | **Find It / Plop the Growables** | Compatible | Tracks placement, bulldozing, and relocation normally |
 
 ---
 
-## Build & Release Verification
+## 4. Build & Verification
 
-Requires PowerShell 7 (`pwsh`), .NET SDK, Node.js (for React HUD), and a local *Cities: Skylines II* install:
+Requires Windows, PowerShell 7 (`pwsh`), .NET SDK, Node.js, and a local *Cities: Skylines II* (`1.7.0f1`) installation:
 
 ```powershell
-# Full release gate: C# build -> React UI build -> Cecil symbol & zero-Harmony check -> Offline tests -> Hash check
+# Full release gate: C# build -> React HUD bundle -> Cecil symbol & zero-Harmony verification -> PolicyTests + 104 ECS scenarios -> Hash check
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\release_check.ps1 -GameInstallDir "D:\Steam\steamapps\common\Cities Skylines II"
 
-# Deploy locally (with game closed)
+# Deploy locally (close the game first)
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+
+# Publish to Paradox Mods
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\publish.ps1 -Mode Publish
 ```
