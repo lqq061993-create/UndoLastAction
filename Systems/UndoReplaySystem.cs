@@ -41,12 +41,19 @@ namespace UndoLastAction
         private int m_TempApplyFrame = -1;
         private bool m_TempRequireToolRefresh;
         private int m_HoveredStepId = -1;
+        private int m_BatchUndoTotal;
+        private int m_BatchUndoCompleted;
+        private int m_BatchUndoRemaining;
 
         internal int HoveredStepId => m_HoveredStepId;
+        internal int BatchUndoTotal => m_BatchUndoTotal;
+        internal int BatchUndoCurrent => m_BatchUndoTotal > 1 ? Math.Min(m_BatchUndoTotal, m_BatchUndoCompleted + 1) : 0;
+        internal bool HasActiveBatchUndo => m_BatchUndoTotal > 1 && (m_BatchUndoRemaining > 0 || History.HasActiveUndo);
         internal bool InputBlocked { get; set; }
         internal bool CanUse => Mod.RuntimeActive && Tools != null && (Tools.actionMode & GameMode.GameOrEditor) != 0;
         internal bool IsTempGuardActiveForFrame(int frame) => m_TempEmitFrame == frame || m_TempApplyFrame == frame;
         internal bool SuppressCapture => History.HasActiveUndo || History.Remaps.HasPending ||
+            m_BatchUndoRemaining > 0 ||
             m_TempCyclePendingApply || m_TempEmitFrame == UnityEngine.Time.frameCount ||
             m_TempApplyFrame == UnityEngine.Time.frameCount ||
             m_LastWriteFrame == UnityEngine.Time.frameCount || (m_BulkCapture?.IsSubmitting ?? false);
@@ -60,6 +67,7 @@ namespace UndoLastAction
         }
 
         internal bool HasPendingWrites => History.HasActiveUndo || History.Remaps.HasPending ||
+            m_BatchUndoRemaining > 0 ||
             m_TempCyclePendingApply || m_TempEmitFrame == UnityEngine.Time.frameCount ||
             m_TempApplyFrame == UnityEngine.Time.frameCount ||
             (m_Refresh?.HasPending ?? false) || (m_Cleanup?.HasPending ?? false) || m_LastWriteFrame == UnityEngine.Time.frameCount;
@@ -137,11 +145,19 @@ namespace UndoLastAction
             m_TempApplyFrame = -1;
             m_TempRequireToolRefresh = false;
             m_HoveredStepId = -1;
+            ClearBatchUndoQueue();
             InputBlocked = false;
             SetEnabled(m_Undo, false);
             SetEnabled(m_Redo, false);
             SetEnabled(m_Pause, false);
             SetEnabled(m_Stop, false);
+        }
+
+        internal void ClearBatchUndoQueue()
+        {
+            m_BatchUndoTotal = 0;
+            m_BatchUndoCompleted = 0;
+            m_BatchUndoRemaining = 0;
         }
 
         internal bool RequestUndo()
@@ -150,16 +166,52 @@ namespace UndoLastAction
             return History.StartOrResumeUndo(SelectedCategories, Snapshots);
         }
 
+        internal bool RequestUndoToStep(int targetStepId)
+        {
+            if (!CanStart || History.HasActiveUndo || targetStepId <= 0)
+            {
+                return false;
+            }
+
+            History.FlushOpenStroke();
+            int steps = History.CountStepsToUndoThrough(targetStepId);
+            if (steps <= 0)
+            {
+                return false;
+            }
+            if (steps == 1)
+            {
+                ClearBatchUndoQueue();
+                return RequestUndo();
+            }
+
+            m_BatchUndoTotal = steps;
+            m_BatchUndoCompleted = 0;
+            m_BatchUndoRemaining = steps - 1;
+            if (!History.StartOrResumeUndo(SelectedCategories, Snapshots))
+            {
+                ClearBatchUndoQueue();
+                return false;
+            }
+            return true;
+        }
+
         internal bool RequestRedo()
         {
+            ClearBatchUndoQueue();
             if (!CanStart) return false;
             return History.StartOrResumeRedo(SelectedCategories, Snapshots);
         }
 
-        internal void Pause() => History.PauseActiveUndo(Snapshots);
+        internal void Pause()
+        {
+            ClearBatchUndoQueue();
+            History.PauseActiveUndo(Snapshots);
+        }
 
         internal void Stop()
         {
+            ClearBatchUndoQueue();
             if (History.StopActiveUndo(Snapshots))
                 m_Refresh.Schedule(Snapshots, History);
         }
@@ -209,6 +261,22 @@ namespace UndoLastAction
                 return;
             }
 
+            // Jump-to-Step batch queue: wait until prior step's Temp apply, EntityRemapTable,
+            // ConnectionRefresh, and OrphanCarrierCleanup have all settled before launching next step.
+            if (m_BatchUndoRemaining > 0 && !History.HasActiveUndo && !History.IsPaused &&
+                !History.Remaps.HasPending && !m_Refresh.HasPending && !m_Cleanup.HasPending &&
+                m_LastWriteFrame != frame)
+            {
+                if (CanStart && History.StartOrResumeUndo(SelectedCategories, Snapshots))
+                {
+                    m_BatchUndoRemaining--;
+                }
+                else
+                {
+                    ClearBatchUndoQueue();
+                }
+            }
+
             bool hadReplay = History.IsReplaying;
             bool hasRefresh = Compatibility.CanReplay && m_Refresh.HasPending;
             bool hasCleanup = Compatibility.CanReplay && m_Cleanup.HasPending;
@@ -234,13 +302,15 @@ namespace UndoLastAction
                 m_LastWriteFrame = frame;
                 ToolBaseSystem activeTool = Tools?.activeTool;
                 Snapshots.UseTempModeForBuildingUnits = s_ApplyModeSetter != null && activeTool != null;
+                Snapshots.EnableSpatialBuildingBatching = Mod.Settings != null && Mod.Settings.EnableSpatialBuildingBatching;
                 var cityConfig = World.GetExistingSystemManaged<Game.City.CityConfigurationSystem>();
                 History.TickReplay(EntityManager, m_Barrier, World.GetExistingSystemManaged<TerrainSystem>(),
                     World.GetExistingSystemManaged<WaterSystem>(),
                     World.GetExistingSystemManaged<Game.Objects.SearchSystem>(),
                     World.GetExistingSystemManaged<Game.Net.SearchSystem>(),
                     Snapshots, out bool completed,
-                    cityConfig != null && cityConfig.leftHandTraffic);
+                    cityConfig != null && cityConfig.leftHandTraffic,
+                    World.GetExistingSystemManaged<Game.UI.NameSystem>());
                 if (Snapshots.ConsumeTempBuildingEmitted() || History.ConsumeTempApplyRequested())
                 {
                     m_TempCyclePendingApply = true;
@@ -250,11 +320,39 @@ namespace UndoLastAction
                 if (completed)
                 {
                     m_Refresh.Schedule(Snapshots, History);
+                    if (m_BatchUndoTotal > 0)
+                    {
+                        SelectiveUndoUiSnapshot doneUi = History.GetSelectiveUiSnapshot(SelectedCategories, Snapshots);
+                        bool hardAbort =
+                            History.IsPaused ||
+                            doneUi.FinishedNotice == "UndoRoadConflict" ||
+                            doneUi.FinishedNotice == "UndoError" ||
+                            doneUi.FinishedNotice == "UndoUnavailable" ||
+                            doneUi.FinishedNotice == "UndoStalled" ||
+                            doneUi.FinishedNotice == "UndoStopped" ||
+                            doneUi.FinishedNotice == "UndoBarrierTimeout";
+                        if (hardAbort)
+                        {
+                            ClearBatchUndoQueue();
+                        }
+                        else
+                        {
+                            m_BatchUndoCompleted++;
+                            if (m_BatchUndoRemaining <= 0)
+                            {
+                                ClearBatchUndoQueue();
+                            }
+                        }
+                    }
                     if (m_TempRequireToolRefresh && !m_TempCyclePendingApply)
                     {
                         m_TempRequireToolRefresh = false;
                         Tools?.RequireFullUpdate();
                     }
+                }
+                else if (History.IsPaused && m_BatchUndoTotal > 0)
+                {
+                    ClearBatchUndoQueue();
                 }
             }
 

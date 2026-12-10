@@ -47,6 +47,13 @@ namespace UndoLastAction
         /// </summary>
         internal bool UseTempModeForBuildingUnits { get; set; }
 
+        /// <summary>
+        /// Opt-in spatial batching (off by default via <see cref="Settings.EnableSpatialBuildingBatching"/>).
+        /// When enabled on snapshots with >= 6 buildings, mutually distant (> 64m, distinct frontage)
+        /// BuildingUnits share a single 2-frame <c>Temp -> ApplyTool</c> wave (up to 8 per wave).
+        /// </summary>
+        internal bool EnableSpatialBuildingBatching { get; set; }
+
         internal bool ConsumeTempBuildingEmitted()
         {
             if (!m_TempBuildingEmittedThisStep) return false;
@@ -422,6 +429,9 @@ namespace UndoLastAction
             bool waiting = false, saturated = false, hitBoundary = false;
             const float SubNetBuildingIsolationRadiusSq = 48f * 48f;
             List<float3> emittedSubNetBuildingPositions = null;
+            bool allowSpatialTempBatch = UseTempModeForBuildingUnits && EnableSpatialBuildingBatching &&
+                                         snap.Buildings.Count >= SpatialBuildingBatcher.MinBatchBuildingCount;
+            List<SpatialBuildingBatcher.SpatialBuildingSlot> tempBuildingBatch = null;
             var env = new PrefabSubNetEnv
             {
                 TerrainSystem = terrainSystem,
@@ -473,20 +483,47 @@ namespace UndoLastAction
                     }
 
                     bool tempBuildingRequest = UseTempModeForBuildingUnits && op.Kind == UndoOperationKind.BuildingUnit;
-                    if (tempBuildingRequest && attempted > 0)
+                    if (m_TempBuildingEmittedThisStep && !tempBuildingRequest)
                     {
-                        // Give each whole-building Temp -> ApplyTool cycle its own clean frame so
-                        // unrelated roads/areas/other buildings never mix into the Temp batch.
+                        // Never mix non-BuildingUnit ops into an active Temp building wave.
                         m_WaitingOperation = op;
                         m_OwnerWaitStarted = -1;
                         saturated = true;
                         break;
                     }
+                    if (tempBuildingRequest && attempted > 0)
+                    {
+                        if (!allowSpatialTempBatch || tempBuildingBatch == null)
+                        {
+                            // Give each whole-building Temp -> ApplyTool cycle its own clean frame so
+                            // unrelated roads/areas/other buildings never mix into the Temp batch.
+                            m_WaitingOperation = op;
+                            m_OwnerWaitStarted = -1;
+                            saturated = true;
+                            break;
+                        }
 
+                        var candidateSlot = new SpatialBuildingBatcher.SpatialBuildingSlot
+                        {
+                            Position = op.Building.Position,
+                            OriginalRoadEdge = op.Building.OriginalRoadEdge,
+                        };
+                        if (!SpatialBuildingBatcher.CanJoinCurrentTempBatch(tempBuildingBatch, in candidateSlot))
+                        {
+                            m_WaitingOperation = op;
+                            m_OwnerWaitStarted = -1;
+                            saturated = true;
+                            break;
+                        }
+                    }
+
+                    int effectiveBuildingLimit = allowSpatialTempBatch
+                        ? Math.Max(m_BatchPolicy.BuildingLimit, SpatialBuildingBatcher.MaxSpatialBuildingsPerTempCycle)
+                        : m_BatchPolicy.BuildingLimit;
                     if (nearEmittedSubNetBuilding ||
                         attempted >= m_BatchPolicy.SimpleLimit ||
                         (attempted > 0 && Stopwatch.GetTimestamp() - started >= budget) ||
-                        (buildingRequest && buildings >= m_BatchPolicy.BuildingLimit) ||
+                        (buildingRequest && buildings >= effectiveBuildingLimit) ||
                         (networkRequest && networks >= m_BatchPolicy.NetworkLimit))
                     {
                         m_WaitingOperation = op;
@@ -647,6 +684,15 @@ namespace UndoLastAction
                             if (valid && UseTempModeForBuildingUnits)
                             {
                                 m_TempBuildingEmittedThisStep = true;
+                                if (allowSpatialTempBatch)
+                                {
+                                    tempBuildingBatch ??= new List<SpatialBuildingBatcher.SpatialBuildingSlot>(SpatialBuildingBatcher.MaxSpatialBuildingsPerTempCycle);
+                                    tempBuildingBatch.Add(new SpatialBuildingBatcher.SpatialBuildingSlot
+                                    {
+                                        Position = op.Building.Position,
+                                        OriginalRoadEdge = op.Building.OriginalRoadEdge,
+                                    });
+                                }
                             }
                             break;
                     }
@@ -663,9 +709,11 @@ namespace UndoLastAction
                     attempted++;
                     if (buildingRequest) buildings++;
                     if (networkRequest) networks++;
-                    if (m_TempBuildingEmittedThisStep)
+                    if (m_TempBuildingEmittedThisStep &&
+                        (!allowSpatialTempBatch ||
+                         (tempBuildingBatch != null && tempBuildingBatch.Count >= SpatialBuildingBatcher.MaxSpatialBuildingsPerTempCycle)))
                     {
-                        // Strictly one whole building per Temp -> ApplyTool cycle; Frame F+1 runs ApplyTool.
+                        // Strictly one whole building per Temp -> ApplyTool cycle (or up to 8 spatially isolated buildings when enabled); Frame F+1 runs ApplyTool.
                         break;
                     }
                 }
@@ -708,7 +756,7 @@ namespace UndoLastAction
             return building.SubObjectSubs != null && building.SubObjectSubs.Count > 0;
         }
 
-        private static IEnumerable<UndoOperation> EnumerateOperations(UndoSnapshot snap, UndoAssetMask mask)
+        private IEnumerable<UndoOperation> EnumerateOperations(UndoSnapshot snap, UndoAssetMask mask)
         {
             int netIndex = 0;
             bool emittedNetsOrBuildings = false;
@@ -733,12 +781,41 @@ namespace UndoLastAction
 
                 bool anyDeferredUpgrades = false;
                 bool anyDeferredSubObjectSubs = false;
-                foreach (var building in snap.Buildings)
+                if (UseTempModeForBuildingUnits && EnableSpatialBuildingBatching &&
+                    snap.Buildings.Count >= SpatialBuildingBatcher.MinBatchBuildingCount)
                 {
-                    emittedNetsOrBuildings = true;
-                    if (!anyDeferredUpgrades && HasDeferredUpgrades(building)) anyDeferredUpgrades = true;
-                    if (!anyDeferredSubObjectSubs && HasDeferredSubObjectSubs(building)) anyDeferredSubObjectSubs = true;
-                    yield return new UndoOperation { Kind = UndoOperationKind.BuildingUnit, Building = building };
+                    var slots = new SpatialBuildingBatcher.SpatialBuildingSlot[snap.Buildings.Count];
+                    for (int i = 0; i < snap.Buildings.Count; i++)
+                    {
+                        slots[i] = new SpatialBuildingBatcher.SpatialBuildingSlot
+                        {
+                            Position = snap.Buildings[i].Position,
+                            OriginalRoadEdge = snap.Buildings[i].OriginalRoadEdge,
+                        };
+                    }
+                    List<List<int>> waves = SpatialBuildingBatcher.PartitionIndicesIntoSpatialBatches(slots);
+                    for (int w = 0; w < waves.Count; w++)
+                    {
+                        List<int> wave = waves[w];
+                        for (int k = 0; k < wave.Count; k++)
+                        {
+                            UndoBuildingRecord building = snap.Buildings[wave[k]];
+                            emittedNetsOrBuildings = true;
+                            if (!anyDeferredUpgrades && HasDeferredUpgrades(building)) anyDeferredUpgrades = true;
+                            if (!anyDeferredSubObjectSubs && HasDeferredSubObjectSubs(building)) anyDeferredSubObjectSubs = true;
+                            yield return new UndoOperation { Kind = UndoOperationKind.BuildingUnit, Building = building };
+                        }
+                    }
+                }
+                else
+                {
+                    foreach (var building in snap.Buildings)
+                    {
+                        emittedNetsOrBuildings = true;
+                        if (!anyDeferredUpgrades && HasDeferredUpgrades(building)) anyDeferredUpgrades = true;
+                        if (!anyDeferredSubObjectSubs && HasDeferredSubObjectSubs(building)) anyDeferredSubObjectSubs = true;
+                        yield return new UndoOperation { Kind = UndoOperationKind.BuildingUnit, Building = building };
+                    }
                 }
 
                 // FindOwnersSystem2 runs BEFORE SubObjectSystem in Modification2B and unconditionally

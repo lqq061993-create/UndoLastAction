@@ -632,6 +632,15 @@ namespace Game.Routes
     public struct Position : IComponentData { public float3 m_Position; }
     public struct Connected : IComponentData { public Entity m_Connected; }
     public struct Color : IComponentData { public UnityEngine.Color32 m_Color; }
+    public struct VehicleModel : IBufferElementData
+    {
+        public Entity m_PrimaryPrefab;
+        public Entity m_SecondaryPrefab;
+    }
+    public struct RouteModifier : IBufferElementData
+    {
+        public float2 m_Delta;
+    }
     public struct WaypointDefinition : IBufferElementData
     {
         public float3 m_Position;
@@ -805,6 +814,7 @@ namespace Game.Tools
     public sealed class ToolSystem
     {
         public ToolBaseSystem activeTool;
+        public Entity selected;
         public Game.GameMode actionMode = Game.GameMode.Game;
         public ApplyMode applyMode => activeTool != null ? activeTool.applyMode : ApplyMode.None;
         public int FullUpdateRequests { get; private set; }

@@ -303,6 +303,43 @@ internal static class PolicyTests
         Check(hud.Contains("GlobalUndoTrackSurfacesAndLots") && hud.Contains("entry.surfaces") &&
               hud.Contains("entry.label") && hud.Contains("formatSkipReasons") && hud.Contains("toastPill"),
             "Global undo HUD renders surface chip, asset labels, skip reasons, and compact Toast pill.");
+
+        // Stage 2 (v1.2) policy checks: off-by-default opt-in toggles, Metadata phase, compact terrain sub-rects, Jump-to-Step HUD
+        Check(!defaultSettings.EnableSpatialBuildingBatching &&
+              !defaultSettings.UndoTrackRouteStyle &&
+              !defaultSettings.UndoTrackPoliciesAndNames,
+            "Stage 2 opt-in features (SpatialBuildingBatching, RouteStyle, PoliciesAndNames) default to false.");
+        var s2Opts = GlobalUndoTrackOptions.AllEnabled;
+        Check(GlobalUndoPolicy.ClassifyActionKind("Info Panel", false, false, false, false, false, false, false, false, hasMetadata: true) == GlobalUndoActionKind.Metadata &&
+              GlobalUndoPolicy.FormatActionKindCode(GlobalUndoActionKind.Metadata) == "metadata" &&
+              GlobalUndoPolicy.IsKindTracked(in s2Opts, GlobalUndoActionKind.Metadata),
+            "Pure metadata edit classifies as GlobalUndoActionKind.Metadata ('metadata').");
+        s2Opts.TrackRouteStyle = false;
+        s2Opts.TrackPoliciesAndNames = false;
+        Check(!GlobalUndoPolicy.IsKindTracked(in s2Opts, GlobalUndoActionKind.Metadata),
+            "Metadata kind is suppressed when both RouteStyle and PoliciesAndNames toggles are false.");
+        var metaPhases = GlobalUndoPolicy.PlanExecutionPhases(false, false, false, false, false, false, false, hasMetadata: true);
+        Check(metaPhases.Count == 1 && metaPhases[0] == GlobalUndoExecutionPhase.RestoringMetadata,
+            "PlanExecutionPhases emits RestoringMetadata cleanly.");
+
+        // Compact terrain sub-rect memory reduction & First-Write-Wins union check
+        var patch = new TerrainPatchData(256, 256);
+        var key0 = new TerrainTileKey(0, 0);
+        Check(patch.TryCaptureSubRectFromSampler(key0, 10, 19, 10, 19, (x, z) => (ushort)(1000 + x + z)) &&
+              patch.EstimatedBytes == 10 * 10 * 2 && patch.EstimatedBytes < TerrainTileLogic.BytesPerTile / 4,
+            "Compact terrain sub-rect stores only the 10x10 dirty slice (200 bytes vs 8192 bytes full tile).");
+        Check(patch.TryCaptureSubRectFromSampler(key0, 15, 29, 10, 24, (x, z) => (ushort)(5000 + x + z)) &&
+              patch.Tiles[key0].Width == 20 && patch.Tiles[key0].Height == 15 &&
+              patch.Tiles[key0].Pixels[0] == 1020 && // (10,10) preserved from first write!
+              patch.Tiles[key0].Pixels[19] == 5039,  // (29,10) newly sampled!
+            "Expanding terrain sub-rect preserves prior pre-stroke pixels (First-Write-Wins) and samples only newly exposed pixels.");
+        Check(bindings.Contains("batchUndoCurrent") && bindings.Contains("batchUndoTotal") &&
+              bindings.Contains("undoToHistoryStep") && bindings.Contains("optSpatialBatching") &&
+              bindings.Contains("globalUndoTrackRouteStyle") && bindings.Contains("globalUndoTrackPoliciesAndNames"),
+            "UI bindings expose Jump-to-Step batch progress and Stage 2 opt-in settings.");
+        Check(hud.Contains("undoToHistoryStep") && hud.Contains("jumpConfirmRow") &&
+              hud.Contains("batchProgressPill") && hud.Contains("GlobalUndoKindMetadata"),
+            "Global undo HUD exposes Jump-to-Step inline confirmation, batch progress pill, and Metadata kind.");
     }
 }
 

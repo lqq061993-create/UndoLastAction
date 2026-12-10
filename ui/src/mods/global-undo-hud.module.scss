@@ -602,9 +602,7 @@
 
 .historyRow {
     display: flex;
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
+    flex-direction: column;
     padding: 6rem 8rem;
     margin-bottom: 4rem;
     border-radius: 6rem;
@@ -620,9 +618,7 @@
 
 .historyRowTop {
     display: flex;
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
+    flex-direction: column;
     padding: 6rem 8rem;
     margin-bottom: 5rem;
     border-radius: 6rem;
@@ -637,6 +633,14 @@
     &:last-child {
         margin-bottom: 0;
     }
+}
+
+.historyRowMain {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
 }
 
 .historyLeft {
@@ -727,7 +731,7 @@
 .historyFocusBtn {
     width: 20rem;
     height: 20rem;
-    margin-left: 6rem;
+    margin-left: 5rem;
     padding: 0;
     border-radius: 5rem;
     background-color: rgba(34, 52, 98, 0.72);
@@ -749,6 +753,108 @@
         border-color: #ffffff;
         color: #ffffff;
     }
+}
+
+.historyJumpBtn {
+    width: 20rem;
+    height: 20rem;
+    margin-left: 5rem;
+    padding: 0;
+    border-radius: 5rem;
+    background-color: rgba(68, 44, 118, 0.72);
+    border-width: 1rem;
+    border-style: solid;
+    border-color: rgba(196, 181, 253, 0.48);
+    color: #e9d5ff;
+    font-size: 11rem;
+    line-height: 1;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+
+    &:hover {
+        background-color: rgba(139, 92, 246, 0.44);
+        border-color: #ffffff;
+        color: #ffffff;
+    }
+}
+
+.jumpConfirmRow {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 6rem;
+    padding-top: 5rem;
+    border-top-width: 1rem;
+    border-top-style: solid;
+    border-top-color: rgba(168, 132, 255, 0.28);
+}
+
+.jumpConfirmText {
+    font-size: 10rem;
+    font-weight: 600;
+    color: #e9d5ff;
+}
+
+.jumpConfirmBtns {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+}
+
+.jumpConfirmOkBtn {
+    padding: 2rem 8rem;
+    border-radius: 4rem;
+    background-color: rgba(79, 70, 229, 0.88);
+    border-width: 1rem;
+    border-style: solid;
+    border-color: rgba(196, 181, 253, 0.80);
+    color: #ffffff;
+    font-size: 9.5rem;
+    font-weight: 700;
+    cursor: pointer;
+
+    &:hover {
+        background-color: rgba(99, 102, 241, 0.98);
+        border-color: #ffffff;
+    }
+}
+
+.jumpConfirmCancelBtn {
+    margin-left: 5rem;
+    padding: 2rem 8rem;
+    border-radius: 4rem;
+    background-color: rgba(30, 38, 68, 0.84);
+    border-width: 1rem;
+    border-style: solid;
+    border-color: rgba(148, 178, 255, 0.32);
+    color: rgba(214, 228, 255, 0.88);
+    font-size: 9.5rem;
+    font-weight: 600;
+    cursor: pointer;
+
+    &:hover {
+        border-color: rgba(196, 218, 255, 0.72);
+        color: #ffffff;
+    }
+}
+
+.batchProgressPill {
+    margin-bottom: 5rem;
+    padding: 3rem 8rem;
+    border-radius: 5rem;
+    background-color: rgba(68, 44, 118, 0.48);
+    border-width: 1rem;
+    border-style: solid;
+    border-color: rgba(196, 181, 253, 0.56);
+    color: #f3e8ff;
+    font-size: 10rem;
+    font-weight: 700;
+    text-align: center;
 }
 
 .trackingSection {

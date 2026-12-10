@@ -57,6 +57,11 @@ namespace UndoLastAction
         private ValueBinding<string> m_UndoToastKindBinding;
         private ValueBinding<string> m_UndoToastLabelBinding;
         private ValueBinding<string> m_UndoToastSkipReasonBinding;
+        private ValueBinding<int> m_BatchUndoCurrentBinding;
+        private ValueBinding<int> m_BatchUndoTotalBinding;
+        private ValueBinding<bool> m_OptSpatialBatchingBinding;
+        private ValueBinding<bool> m_GlobalUndoTrackRouteStyleBinding;
+        private ValueBinding<bool> m_GlobalUndoTrackPoliciesAndNamesBinding;
         private ValueBinding<int> m_GlobalUndoTerrainMemKbBinding;
         private ValueBinding<bool> m_GlobalUndoYieldingBinding;
         private ValueBinding<string> m_GlobalUndoYieldingToolBinding;
@@ -126,6 +131,11 @@ namespace UndoLastAction
             AddBinding(m_UndoToastKindBinding = new ValueBinding<string>(Group, "undoToastKind", "none"));
             AddBinding(m_UndoToastLabelBinding = new ValueBinding<string>(Group, "undoToastLabel", string.Empty));
             AddBinding(m_UndoToastSkipReasonBinding = new ValueBinding<string>(Group, "undoToastSkipReason", string.Empty));
+            AddBinding(m_BatchUndoCurrentBinding = new ValueBinding<int>(Group, "batchUndoCurrent", 0));
+            AddBinding(m_BatchUndoTotalBinding = new ValueBinding<int>(Group, "batchUndoTotal", 0));
+            AddBinding(m_OptSpatialBatchingBinding = new ValueBinding<bool>(Group, "optSpatialBatching", false));
+            AddBinding(m_GlobalUndoTrackRouteStyleBinding = new ValueBinding<bool>(Group, "globalUndoTrackRouteStyle", false));
+            AddBinding(m_GlobalUndoTrackPoliciesAndNamesBinding = new ValueBinding<bool>(Group, "globalUndoTrackPoliciesAndNames", false));
             AddBinding(m_GlobalUndoTerrainMemKbBinding = new ValueBinding<int>(Group, "globalUndoTerrainMemKB", 0));
             AddBinding(m_GlobalUndoYieldingBinding = new ValueBinding<bool>(Group, "globalUndoYielding", false));
             AddBinding(m_GlobalUndoYieldingToolBinding = new ValueBinding<string>(Group, "globalUndoYieldingTool", string.Empty));
@@ -155,6 +165,7 @@ namespace UndoLastAction
             }));
             AddBinding(new TriggerBinding<int>(Group, "focusHistoryStep", stepId => Mod.Replay?.FocusHistoryStep(stepId)));
             AddBinding(new TriggerBinding<int>(Group, "hoverHistoryStep", stepId => Mod.Replay?.SetHoveredHistoryStep(stepId)));
+            AddBinding(new TriggerBinding<int>(Group, "undoToHistoryStep", stepId => Mod.Replay?.RequestUndoToStep(stepId)));
             AddBinding(new TriggerBinding<string, bool>(Group, "setOption", SetOption));
         }
 
@@ -241,6 +252,11 @@ namespace UndoLastAction
             m_UndoToastKindBinding.Update(canUse ? (globalUndoUi.ToastKind ?? "none") : "none");
             m_UndoToastLabelBinding.Update(canUse ? (globalUndoUi.ToastLabel ?? string.Empty) : string.Empty);
             m_UndoToastSkipReasonBinding.Update(canUse ? (globalUndoUi.ToastSkipReason ?? string.Empty) : string.Empty);
+            m_BatchUndoCurrentBinding.Update(canUse && replay.HasActiveBatchUndo ? replay.BatchUndoCurrent : 0);
+            m_BatchUndoTotalBinding.Update(canUse && replay.HasActiveBatchUndo ? replay.BatchUndoTotal : 0);
+            m_OptSpatialBatchingBinding.Update(canUse && globalUndoUi.SpatialBuildingBatchingEnabled);
+            m_GlobalUndoTrackRouteStyleBinding.Update(canUse && globalUndoUi.TrackRouteStyle);
+            m_GlobalUndoTrackPoliciesAndNamesBinding.Update(canUse && globalUndoUi.TrackPoliciesAndNames);
             m_GlobalUndoTerrainMemKbBinding.Update(canUse ? globalUndoUi.TerrainMemoryKB : 0);
             m_GlobalUndoYieldingBinding.Update(canUse && globalUndoUi.ExternalToolYielding);
             m_GlobalUndoYieldingToolBinding.Update(canUse ? (globalUndoUi.ExternalToolName ?? string.Empty) : string.Empty);
@@ -300,6 +316,9 @@ namespace UndoLastAction
                 case "undoTrackAreaDistrict": settings.UndoTrackAreaDistrict = value; break;
                 case "undoTrackSurfacesAndLots": settings.UndoTrackSurfacesAndLots = value; break;
                 case "undoTrackRoutes": settings.UndoTrackRoutes = value; break;
+                case "undoTrackRouteStyle": settings.UndoTrackRouteStyle = value; break;
+                case "undoTrackPoliciesAndNames": settings.UndoTrackPoliciesAndNames = value; break;
+                case "enableSpatialBuildingBatching": settings.EnableSpatialBuildingBatching = value; break;
                 case "enableUndoToast": settings.EnableUndoToast = value; break;
                 case "enableHistoryPreviewOverlay":
                     settings.EnableHistoryPreviewOverlay = value;

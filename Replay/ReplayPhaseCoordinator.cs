@@ -219,9 +219,10 @@ namespace UndoLastAction
             int relocateWork = top.RelocatePatches.Count;
             int areaDistrictWork = top.AreaDistrictChanges.Count;
             int routeWork = top.RouteChanges.Count;
+            int metadataWork = top.MetadataChanges.Count;
             int zoneWork = top.ZoneChanges.Count;
             int terrainWork = top.TerrainTileCount;
-            int totalWork = createdWork + delWork + inPlaceWork + relocateWork + areaDistrictWork + routeWork + zoneWork + terrainWork;
+            int totalWork = createdWork + delWork + inPlaceWork + relocateWork + areaDistrictWork + routeWork + metadataWork + zoneWork + terrainWork;
             if (totalWork <= 0)
             {
                 return false;
@@ -274,7 +275,8 @@ namespace UndoLastAction
                 hasInPlaceObjectsOrAreas: (relocateWork + areaDistrictWork) > 0,
                 hasZone: zoneWork > 0,
                 hasTerrain: terrainWork > 0,
-                hasRoutes: routeWork > 0);
+                hasRoutes: routeWork > 0,
+                hasMetadata: metadataWork > 0);
             m_ActivePhaseIndex = 0;
 
             m_Notice = (top.DeletedSnapshot != null && top.DeletedSnapshot.Truncated) ||
@@ -381,7 +383,8 @@ namespace UndoLastAction
             Game.Net.SearchSystem netSearch,
             SnapshotReplay deletionUndo,
             out bool completed,
-            bool isLeftHandTraffic = false)
+            bool isLeftHandTraffic = false,
+            Game.UI.NameSystem nameSystem = null)
         {
             completed = false;
             if (m_ActiveTx == null || m_ActivePaused)
@@ -633,6 +636,21 @@ namespace UndoLastAction
                         }
                         m_ActiveCompletedWork += tRestored;
                         m_ActiveSkippedWork += tSkipped;
+                    }
+                    m_ActivePhaseIndex++;
+                    break;
+                }
+
+                case GlobalUndoExecutionPhase.RestoringMetadata:
+                {
+                    EntityCommandBuffer ecb = barrier.CreateCommandBuffer();
+                    if (m_ActiveTx.MetadataChanges.Count > 0)
+                    {
+                        ExecuteMetadataPhase(em, ecb, nameSystem, m_ActiveTx, m_PendingInverseTx, m_EntityRemaps,
+                            out int mRestored, out int mSkipped);
+                        m_ActiveCompletedWork += mRestored;
+                        m_ActiveSkippedWork += mSkipped;
+                        m_ActiveSkippedMovedTarget += mSkipped;
                     }
                     m_ActivePhaseIndex++;
                     break;

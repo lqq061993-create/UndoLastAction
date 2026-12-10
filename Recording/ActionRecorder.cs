@@ -69,6 +69,8 @@ namespace UndoLastAction
                 TrackAreaDistrict = s.UndoTrackAreaDistrict,
                 TrackSurfacesAndLots = s.UndoTrackSurfacesAndLots,
                 TrackRoutes = s.UndoTrackRoutes,
+                TrackRouteStyle = s.UndoTrackRouteStyle,
+                TrackPoliciesAndNames = s.UndoTrackPoliciesAndNames,
                 CoalesceBrushStrokes = s.CoalesceBrushStrokes,
             };
         }
@@ -222,6 +224,20 @@ namespace UndoLastAction
         internal GlobalUndoTransaction PeekTopTransaction() => m_History.Peek();
         internal GlobalUndoTransaction PeekTopRedoTransaction() => m_RedoStack.Peek();
 
+        internal int CountStepsToUndoThrough(int targetStepId)
+        {
+            if (targetStepId <= 0) return 0;
+            for (int i = 0; i < m_History.Count; i++)
+            {
+                GlobalUndoTransaction tx = m_History.GetNewestAt(i);
+                if (tx != null && tx.StepId == targetStepId)
+                {
+                    return i + 1;
+                }
+            }
+            return 0;
+        }
+
         internal bool TryGetStepBounds(int stepId, out GlobalUndoActionKind kind, out ActionBounds bounds)
         {
             kind = GlobalUndoActionKind.None;
@@ -277,7 +293,8 @@ namespace UndoLastAction
                 hasAreaDistrict: tx.DistrictOnlyCount > 0,
                 hasRoute: tx.RouteChanges.Count > 0,
                 hasSurfaceArea: tx.SurfaceAreaCount > 0,
-                hasOnlyServiceUpgrade: tx.HasOnlyServiceUpgradeCreated);
+                hasOnlyServiceUpgrade: tx.HasOnlyServiceUpgradeCreated,
+                hasMetadata: tx.MetadataChanges.Count > 0);
         }
 
         public void FlushOpenStroke()
@@ -625,6 +642,9 @@ namespace UndoLastAction
                 TrackAreaDistrict = opts.TrackAreaDistrict,
                 TrackSurfacesAndLots = opts.TrackSurfacesAndLots,
                 TrackRoutes = opts.TrackRoutes,
+                TrackRouteStyle = opts.TrackRouteStyle,
+                TrackPoliciesAndNames = opts.TrackPoliciesAndNames,
+                SpatialBuildingBatchingEnabled = Mod.Settings != null && Mod.Settings.EnableSpatialBuildingBatching,
                 UndoToastEnabled = Mod.Settings == null || Mod.Settings.EnableUndoToast,
                 PreviewOverlayEnabled = Mod.Settings != null && Mod.Settings.EnableHistoryPreviewOverlay,
                 ExternalToolYielding = yielding,

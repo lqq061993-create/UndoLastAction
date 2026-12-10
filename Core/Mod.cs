@@ -43,6 +43,7 @@ namespace UndoLastAction
             {
                 updateSystem.UpdateAt<UndoPreApplySystem>(SystemUpdatePhase.ApplyTool);
                 updateSystem.UpdateAt<UndoPostApplySystem>(SystemUpdatePhase.PostTool);
+                updateSystem.UpdateAt<UndoMetadataWatchSystem>(SystemUpdatePhase.MainLoop);
             }
             updateSystem.UpdateAt<UndoUISystem>(SystemUpdatePhase.UIUpdate);
             updateSystem.UpdateBefore<UndoPreviewOverlaySystem, Game.Rendering.OverlayRenderSystem>(SystemUpdatePhase.Rendering);

@@ -54,12 +54,41 @@ namespace Colossal.UI.Binding
 namespace Game.UI
 {
     using Colossal.UI.Binding;
+    using Unity.Entities;
 
     public abstract class UISystemBase : GameSystemBase
     {
         internal readonly Dictionary<string, ITestBinding> Bindings = new Dictionary<string, ITestBinding>();
         protected void AddBinding(ITestBinding binding) => Bindings.Add(binding.Key, binding);
         internal T Value<T>(string key) => ((ValueBinding<T>)Bindings[key]).Value;
+    }
+
+    public sealed class NameSystem
+    {
+        private readonly Dictionary<Entity, string> m_CustomNames = new Dictionary<Entity, string>();
+
+        public bool TryGetCustomName(Entity entity, out string customName)
+        {
+            if (m_CustomNames.TryGetValue(entity, out string found) && !string.IsNullOrEmpty(found))
+            {
+                customName = found;
+                return true;
+            }
+            customName = string.Empty;
+            return false;
+        }
+
+        public void SetCustomName(Entity entity, string name)
+        {
+            if (string.IsNullOrEmpty(name))
+            {
+                m_CustomNames.Remove(entity);
+            }
+            else
+            {
+                m_CustomNames[entity] = name;
+            }
+        }
     }
 }
 

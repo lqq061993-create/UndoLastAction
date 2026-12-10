@@ -15,11 +15,13 @@
 | **推土机拆除 (`Bulldoze`)** | 建筑、道路、附属资产 | 整栋建筑走 2 帧原生 `Temp -> ApplyTool` 管线，完整保留人行道、车辆通行与子网 | `UndoTrackBulldoze` (`true`) |
 | **升级与路口规则 (`Upgrade` / `ServiceUpgrade`)** | 道路升级/替换、路边树/宽人行道/隔音墙、红绿灯/斑马线/停车牌/禁转/环岛/单行反转、建筑物理与非物理升级 | 路口与路段原地无闪烁恢复；拆除建筑升级自动刷新主建筑 `InstalledUpgrade` | `UndoTrackUpgrade` (`true`) |
 | **分区涂刷 (`Zone`)** | 连续绘制/擦除分区 | First-Write-Wins 笔刷合并，整笔单步撤回与重做 | `UndoTrackZone` (`true`) |
-| **地形修改 (`Terrain`)** | 抬升/压低/整平/平滑/斜坡笔刷 | 分块 64×64 增量高度图瓦片，带 32MB 内存预算与 GPU 局部同步 | `UndoTrackTerrain` (`true`) |
+| **地形修改 (`Terrain`)** | 抬升/压低/整平/平滑/斜坡笔刷 | 瓦片内紧致子矩形差分存储（First-Write-Wins），同 32MB 内存预算容量提升 2~3× | `UndoTrackTerrain` (`true`) |
 | **建筑搬迁 (`Relocate`)** | 建筑、升级件与独立对象原地搬迁 | 刚体原地变换整棵子对象/子网/子区域树，不复制残影 | `UndoTrackRelocate` (`true`) |
 | **行政区与公园区 (`District`)** | `District` / `OverlayDistrict` 新建、改边界、删除 | 完整保留区划多边形顶点、本地节点缓存与政策 (`Policy`) | `UndoTrackAreaDistrict` (`true`) |
 | **地表、产业区与空间 (`SurfaceArea`)** | `Surface` / `Lot` / `Extractor` / `Space` 新建、改顶点、删除 | 保留 `SurfaceLayerData` 图层；隶属于主建筑的产业区仅记录顶点修改，避免重复拆除 | `UndoTrackSurfacesAndLots` (`true`) |
 | **交通线路 (`Route`)** | 公交、电车、地铁、火车、货运线路新建、改站点、删除 | 经原生 `GenerateRoutesSystem -> ApplyRoutesSystem` 重建，缺失站点自动优雅降级 | `UndoTrackRoutes` (`true`) |
+| **线路样式 / 政策 / 名称 (`Metadata`)** | 线路颜色、车型、运营配额、行政区政策与自定义改名 | 仅观察当前 `ToolSystem.selected`（15 帧防抖、零全图扫描），关闭时零开销 | `UndoTrackRouteStyle` (`false`) / `UndoTrackPoliciesAndNames` (`false`) |
+| **批量建筑空间并行恢复** | 批量拆除 ≥6 栋建筑的大规模撤回加速 | 将间距 >64m 且不共街的建筑最多 8 栋合入同波 `Temp -> ApplyTool`，吞吐提速 5~8× | `EnableSpatialBuildingBatching` (`false`) |
 | **批量删除联动 (`BulkDelete`)** | 支持撤回桥接的批量拆除模组 | 支持按建筑/路网/地表/树木/摆件/贴花分类筛选恢复 | 始终可用 |
 
 ---
@@ -31,6 +33,7 @@
 - **左上角图标**：左键展开历史面板 / 右键直接撤回上一步
 - **真实本地化资产名称**：历史条目自动解析本地化资产名（如 `新建建造 · 小学`）
 - **镜头快速定位 & 可选范围预览**：双击历史条目或点击定位按钮将镜头移至操作位置；开启 `EnableHistoryPreviewOverlay`（默认关闭，关闭时零渲染开销）可在悬停时高亮影响范围
+- **多步直达撤回（Jump-to-Step）**：历史列表第 2~20 条支持点击回溯按钮（带行内二次确认）连续撤回到目标步，每步对称压入 Redo 栈，遇路网冲突或暂停/停止自动刹车停机
 - **轻量顶部 Toast 提示**：面板关闭时执行 `Ctrl+Z` / `Ctrl+Y` 显示 1.8 秒不抢焦点的胶囊提示（`EnableUndoToast`，默认开启）
 - **可读跳过原因**：当站点缺失、路网冲突、目标变动或地块被占用时，明确提示跳过类别与数量
 

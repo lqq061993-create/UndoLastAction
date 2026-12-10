@@ -51,6 +51,9 @@ namespace UndoLastAction
         public bool TrackAreaDistrict;
         public bool TrackSurfacesAndLots;
         public bool TrackRoutes;
+        public bool TrackRouteStyle;
+        public bool TrackPoliciesAndNames;
+        public bool SpatialBuildingBatchingEnabled;
         public bool UndoToastEnabled;
         public bool PreviewOverlayEnabled;
         public bool ExternalToolYielding;
@@ -86,6 +89,9 @@ namespace UndoLastAction
             TrackAreaDistrict == other.TrackAreaDistrict &&
             TrackSurfacesAndLots == other.TrackSurfacesAndLots &&
             TrackRoutes == other.TrackRoutes &&
+            TrackRouteStyle == other.TrackRouteStyle &&
+            TrackPoliciesAndNames == other.TrackPoliciesAndNames &&
+            SpatialBuildingBatchingEnabled == other.SpatialBuildingBatchingEnabled &&
             UndoToastEnabled == other.UndoToastEnabled &&
             PreviewOverlayEnabled == other.PreviewOverlayEnabled &&
             ExternalToolYielding == other.ExternalToolYielding &&
@@ -278,6 +284,36 @@ namespace UndoLastAction
         public RouteWaypointSnapshot[] ExpectedWaypoints;
     }
 
+    [Flags]
+    internal enum MetadataChangeFlags : byte
+    {
+        None = 0,
+        RouteColor = 1 << 0,
+        RouteVehicleModel = 1 << 1,
+        RouteModifiers = 1 << 2,
+        Policies = 1 << 3,
+        CustomName = 1 << 4,
+    }
+
+    internal struct MetadataChangeRecord
+    {
+        public Entity Entity;
+        public Entity Prefab;
+        public MetadataChangeFlags Flags;
+        public Color32 TargetRouteColor;
+        public Color32 ExpectedRouteColor;
+        public Game.Routes.VehicleModel[] TargetVehicleModels;
+        public Game.Routes.VehicleModel[] ExpectedVehicleModels;
+        public Game.Routes.RouteModifier[] TargetRouteModifiers;
+        public Game.Routes.RouteModifier[] ExpectedRouteModifiers;
+        public Game.Policies.Policy[] TargetPolicies;
+        public Game.Policies.Policy[] ExpectedPolicies;
+        public bool TargetHasCustomName;
+        public string TargetCustomName;
+        public bool ExpectedHasCustomName;
+        public string ExpectedCustomName;
+    }
+
     internal struct ActionBounds
     {
         public const int MaxSamplePoints = 32;
@@ -310,6 +346,7 @@ namespace UndoLastAction
         public readonly Dictionary<Entity, InPlaceObjectRelocateRecord> RelocatePatches = new Dictionary<Entity, InPlaceObjectRelocateRecord>();
         public readonly List<AreaDistrictChangeRecord> AreaDistrictChanges = new List<AreaDistrictChangeRecord>();
         public readonly List<RouteChangeRecord> RouteChanges = new List<RouteChangeRecord>();
+        public readonly List<MetadataChangeRecord> MetadataChanges = new List<MetadataChangeRecord>();
         public readonly List<Entity> PreservedSplitRefreshTargets = new List<Entity>();
         public readonly Dictionary<Entity, ZoneBlockSnapshot> ZoneChanges = new Dictionary<Entity, ZoneBlockSnapshot>();
         internal readonly Dictionary<Entity, ZoneBlockSnapshot> PendingZoneChanges = new Dictionary<Entity, ZoneBlockSnapshot>();
@@ -380,6 +417,7 @@ namespace UndoLastAction
             }
         }
         public int RouteCount => RouteChanges.Count;
+        public int MetadataCount => MetadataChanges.Count;
         public int ZoneBlockCount => ZoneChanges.Count;
         public int TerrainTileCount => TerrainPatch != null ? TerrainPatch.TileCount : 0;
 
@@ -388,7 +426,8 @@ namespace UndoLastAction
             get
             {
                 int sum = CreatedEntities.Count + DeletedCount + InPlaceNetPatches.Count +
-                          RelocatePatches.Count + AreaDistrictChanges.Count + RouteChanges.Count + ZoneChanges.Count;
+                          RelocatePatches.Count + AreaDistrictChanges.Count + RouteChanges.Count +
+                          MetadataChanges.Count + ZoneChanges.Count;
                 if (TerrainTileCount > 0) sum += TerrainTileCount;
                 return sum;
             }
@@ -401,6 +440,7 @@ namespace UndoLastAction
             RelocatePatches.Count > 0 ||
             AreaDistrictChanges.Count > 0 ||
             RouteChanges.Count > 0 ||
+            MetadataChanges.Count > 0 ||
             ZoneChanges.Count > 0 ||
             (TerrainPatch != null && TerrainPatch.TileCount > 0);
 
@@ -413,6 +453,7 @@ namespace UndoLastAction
             RelocatePatches.Count > 0 ||
             AreaDistrictChanges.Count > 0 ||
             RouteChanges.Count > 0 ||
+            MetadataChanges.Count > 0 ||
             ZoneChanges.Count > 0;
 
         public void EvictTerrain()

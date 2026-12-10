@@ -93,6 +93,11 @@ namespace UndoLastAction
                 if (tx.AreaDistrictChanges[i].Prefab != Entity.Null) return tx.AreaDistrictChanges[i].Prefab;
             }
 
+            for (int i = 0; i < tx.MetadataChanges.Count; i++)
+            {
+                if (tx.MetadataChanges[i].Prefab != Entity.Null) return tx.MetadataChanges[i].Prefab;
+            }
+
             for (int i = 0; i < tx.CreatedEntities.Count; i++)
             {
                 if (tx.CreatedEntities[i].Prefab != Entity.Null) return tx.CreatedEntities[i].Prefab;

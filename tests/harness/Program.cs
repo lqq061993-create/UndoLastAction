@@ -136,9 +136,15 @@ internal static partial class HarnessProgram
         Run("scenario 96 (ActionLabelResolver localized prefab name, HistoryJson label, inverse propagation, and Toast UI bindings)", ScenarioActionLabelResolverAndToastBindings);
         Run("scenario 97 (Structured skip reasons report missing_stop, moved_target, and road_conflict cleanly)", ScenarioStructuredSkipReasonsReporting);
         Run("scenario 98 (Third-party build mods capture cleanly with Line Tool coalescing while Move It yields Ctrl+Z)", ScenarioThirdPartyBuildModsAndMoveItYield);
+        Run("scenario 99 (SpatialBuildingBatcher 200-building partition, >64m parallel Temp waves, and <=64m / same-road isolation)", ScenarioSpatialBuildingBatcherAndIsolation);
+        Run("scenario 100 (Compact terrain tile sub-rect First-Write-Wins union expansion, >75% full-tile promotion, and lossless GPU batching)", ScenarioCompactTerrainSubRectDiffStorage);
+        Run("scenario 101 (Jump-to-Step 5-step continuous undo queue with symmetric Redo stack)", ScenarioJumpToStepMultiStepUndoQueue);
+        Run("scenario 102 (Jump-to-Step hard brake on mid-queue road conflict and Stop/Pause cancellation)", ScenarioJumpToStepConflictHardBrake);
+        Run("scenario 103 (UndoMetadataWatchSystem zero-cost when off, 15-frame debounce, and Route Color/VehicleModel/Modifier Undo-Redo)", ScenarioRouteStyleMetadataWatcherUndoRedo);
+        Run("scenario 104 (District Policy & Entity Custom Name Undo-Redo, selection-switch flush, and external drift conflict guard)", ScenarioPolicyAndCustomNameUndoRedo);
 
         Console.WriteLine(s_Failures == 0
-            ? "Undo harness: 98 scenarios, " + s_Checks + " checks passed"
+            ? "Undo harness: 104 scenarios, " + s_Checks + " checks passed"
             : "Undo harness: " + s_Failures + " of " + s_Checks + " checks failed");
         return s_Failures == 0 ? 0 : 1;
     }

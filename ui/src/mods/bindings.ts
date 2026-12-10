@@ -52,6 +52,11 @@ export const undoToastIsRedo$ = bindValue<boolean>(GROUP, "undoToastIsRedo", fal
 export const undoToastKind$ = bindValue<string>(GROUP, "undoToastKind", "none");
 export const undoToastLabel$ = bindValue<string>(GROUP, "undoToastLabel", "");
 export const undoToastSkipReason$ = bindValue<string>(GROUP, "undoToastSkipReason", "");
+export const batchUndoCurrent$ = bindValue<number>(GROUP, "batchUndoCurrent", 0);
+export const batchUndoTotal$ = bindValue<number>(GROUP, "batchUndoTotal", 0);
+export const optSpatialBatching$ = bindValue<boolean>(GROUP, "optSpatialBatching", false);
+export const globalUndoTrackRouteStyle$ = bindValue<boolean>(GROUP, "globalUndoTrackRouteStyle", false);
+export const globalUndoTrackPoliciesAndNames$ = bindValue<boolean>(GROUP, "globalUndoTrackPoliciesAndNames", false);
 export const globalUndoTerrainMemKB$ = bindValue<number>(GROUP, "globalUndoTerrainMemKB", 0);
 export const globalUndoYielding$ = bindValue<boolean>(GROUP, "globalUndoYielding", false);
 export const globalUndoYieldingTool$ = bindValue<string>(GROUP, "globalUndoYieldingTool", "");
@@ -116,6 +121,10 @@ export function hoverHistoryStep(stepId: number): void {
     trigger(GROUP, "hoverHistoryStep", stepId);
 }
 
+export function undoToHistoryStep(stepId: number): void {
+    trigger(GROUP, "undoToHistoryStep", stepId);
+}
+
 export interface GlobalUndoHistoryEntry {
     id: number;
     kind: string;
@@ -168,6 +177,11 @@ export function useGlobalUndoState() {
         toastKind: useValue(undoToastKind$),
         toastLabel: useValue(undoToastLabel$),
         toastSkipReason: useValue(undoToastSkipReason$),
+        batchUndoCurrent: useValue(batchUndoCurrent$),
+        batchUndoTotal: useValue(batchUndoTotal$),
+        spatialBatching: useValue(optSpatialBatching$),
+        trackRouteStyle: useValue(globalUndoTrackRouteStyle$),
+        trackPoliciesAndNames: useValue(globalUndoTrackPoliciesAndNames$),
         terrainMemKB: useValue(globalUndoTerrainMemKB$),
         yielding: useValue(globalUndoYielding$),
         yieldingTool: useValue(globalUndoYieldingTool$),

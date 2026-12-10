@@ -15,11 +15,13 @@ Built on a **pure ECS, zero-Harmony architecture**, using native `ToolOutputBarr
 | **Bulldoze** | Buildings, roads, attached assets | Whole-building 2-frame native `Temp -> ApplyTool` pipeline preserving sidewalks, vehicle access & sub-nets | `UndoTrackBulldoze` (`true`) |
 | **Upgrade & Traffic Rules (`Upgrade` / `ServiceUpgrade`)** | Road upgrades/replacements, trees/wide sidewalks/sound barriers, traffic lights/crosswalks/stop signs/turn bans/roundabouts/one-way reversal, physical & non-physical building upgrades | Zero-flicker in-place node/edge restore; deleting a building upgrade refreshes parent `InstalledUpgrade` | `UndoTrackUpgrade` (`true`) |
 | **Zoning (`Zone`)** | Continuous zone painting & erasing | First-Write-Wins stroke coalescing for single-step Undo/Redo | `UndoTrackZone` (`true`) |
-| **Terrain** | Shift/level/soften/slope height brushes | 64×64 incremental heightmap tiles with a 32 MB memory budget and partial GPU sync | `UndoTrackTerrain` (`true`) |
+| **Terrain** | Shift/level/soften/slope height brushes | Compact per-tile dirty sub-rect differential storage (First-Write-Wins), increasing capacity 2–3× within the 32 MB budget | `UndoTrackTerrain` (`true`) |
 | **Relocate** | In-place relocation of buildings, upgrades & standalone objects | Rigid-body transforms the full sub-object/sub-net/sub-area hierarchy without ghost duplicates | `UndoTrackRelocate` (`true`) |
 | **Districts & Park Areas (`District`)** | `District` / `OverlayDistrict` create, reshape & delete | Preserves polygon nodes, `LocalNodeCache`, and district `Policy` buffers | `UndoTrackAreaDistrict` (`true`) |
 | **Surfaces, Lots & Spaces (`SurfaceArea`)** | `Surface` / `Lot` / `Extractor` / `Space` create, reshape & delete | Preserves `SurfaceLayerData`; owned industry lots only track vertex `Modify` so parent buildings are never double-recorded | `UndoTrackSurfacesAndLots` (`true`) |
 | **Transport Routes (`Route`)** | Bus, tram, metro, train & cargo route create, edit & delete | Replays through native `GenerateRoutesSystem -> ApplyRoutesSystem`, gracefully degrading if intermediate stops were demolished | `UndoTrackRoutes` (`true`) |
+| **Style / Policy / Name (`Metadata`)** | Route color, vehicle models, route modifiers, district policies & custom renames | Watches only `ToolSystem.selected` with 15-frame debounce (zero full-map scans; zero cost when off) | `UndoTrackRouteStyle` (`false`) / `UndoTrackPoliciesAndNames` (`false`) |
+| **Spatial Parallel Building Batching** | High-throughput bulk restore for ≥6 buildings | Groups buildings >64m apart on distinct road edges up to 8 per `Temp -> ApplyTool` wave (5–8× faster) | `EnableSpatialBuildingBatching` (`false`) |
 | **Bulk Delete Bridge (`BulkDelete`)** | Compatible bulk-deletion mods | Supports selective category restore (Buildings, Networks, Areas, Trees, Props, Decals) | Always enabled |
 
 ---
@@ -31,6 +33,7 @@ Built on a **pure ECS, zero-Harmony architecture**, using native `ToolOutputBarr
 - **Top-Left Button**: Left-click opens the history popover; right-click triggers immediate Undo
 - **Localized Asset Labels**: History entries resolve localized asset names once on finalize (e.g., `Build · Elementary School`)
 - **Camera Jump & Optional Preview Overlay**: Double-click any row or click the target button to focus the camera; enabling `EnableHistoryPreviewOverlay` (off by default, zero overlay cost when off) highlights affected bounds on hover
+- **Jump-to-Step Multi-Step Undo**: Entries #2–#20 include an inline-confirmed rewind button to undo sequentially back through a chosen step, pushing symmetric Redo entries and hard-braking immediately on any road conflict or Pause/Stop
 - **Non-Blocking Top Toast**: Shows a 1.8s `pointer-events: none` pill toast after `Ctrl+Z` / `Ctrl+Y` when the panel is closed (`EnableUndoToast`, on by default)
 - **Readable Skip Reasons**: Clearly surfaces missing transit stops, road network conflicts, moved targets, and occupied lots
 

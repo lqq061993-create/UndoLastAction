@@ -3560,4 +3560,567 @@ internal static partial class HarnessProgram
         Check(globalUndo.HistoryDepth == 1 && globalUndo.PeekTopTransaction().CreatedEntities.Count == 3,
             "scenario 98: Line Tool consecutive tree placements coalesce into 1 step with 3 entities");
     }
+
+    private static void ScenarioSpatialBuildingBatcherAndIsolation()
+    {
+        // 1. 200-building stress partition: grid 20x10 spaced 30m apart (adjacent buildings are <= 64m)
+        var slots200 = new List<SpatialBuildingBatcher.SpatialBuildingSlot>(200);
+        for (int gx = 0; gx < 20; gx++)
+        {
+            for (int gz = 0; gz < 10; gz++)
+            {
+                slots200.Add(new SpatialBuildingBatcher.SpatialBuildingSlot
+                {
+                    Position = new float3(gx * 30f, 0f, gz * 30f),
+                    OriginalRoadEdge = new Entity { Index = 1000 + gx * 10 + gz, Version = 1 },
+                });
+            }
+        }
+
+        List<List<int>> waves = SpatialBuildingBatcher.PartitionIndicesIntoSpatialBatches(slots200);
+        var seen = new HashSet<int>();
+        bool allValid = true;
+        foreach (var wave in waves)
+        {
+            if (wave.Count == 0 || wave.Count > SpatialBuildingBatcher.MaxSpatialBuildingsPerTempCycle) allValid = false;
+            for (int i = 0; i < wave.Count; i++)
+            {
+                if (!seen.Add(wave[i])) allValid = false;
+                for (int j = i + 1; j < wave.Count; j++)
+                {
+                    var a = slots200[wave[i]];
+                    var b = slots200[wave[j]];
+                    float dx = a.Position.x - b.Position.x;
+                    float dz = a.Position.z - b.Position.z;
+                    if (dx * dx + dz * dz <= SpatialBuildingBatcher.MinIsolationDistanceSq) allValid = false;
+                    if (a.OriginalRoadEdge == b.OriginalRoadEdge) allValid = false;
+                }
+            }
+        }
+        Check(allValid && seen.Count == 200 && waves.Count <= 35,
+            $"scenario 99A: 200-building spatial partition covers all 200 buildings in {waves.Count} isolated waves (<=8/wave, strictly >64m apart)");
+
+        // 2. Live SnapshotReplay.Step test with 8 distant buildings (>100m) + 1 close neighbor (25m) + 1 shared-road building
+        var em = new EntityManager();
+        Entity bldPrefab = MakeObjectPrefab(em, 60000);
+        var blds = new List<Entity>();
+        var roadEdges = new Entity[10];
+        for (int i = 0; i < 10; i++) roadEdges[i] = em.Make(60010 + i);
+
+        // 8 distant buildings at x = 0, 120, 240, ..., 840 on distinct roads
+        for (int i = 0; i < 8; i++)
+        {
+            Entity b = MakeStaticObject(em, 60100 + i, bldPrefab, new float3(i * 120f, 0f, 0f), building: true);
+            em.SetComponentData(b, new Game.Buildings.Building { m_RoadEdge = roadEdges[i] });
+            blds.Add(b);
+        }
+        // Building 9: only 25m away from Building 0 (<= 64m -> MUST NOT join Building 0's wave)
+        Entity closeBld = MakeStaticObject(em, 60108, bldPrefab, new float3(25f, 0f, 0f), building: true);
+        em.SetComponentData(closeBld, new Game.Buildings.Building { m_RoadEdge = roadEdges[8] });
+        blds.Add(closeBld);
+        // Building 10: 500m away from Building 0, but shares roadEdges[0] -> MUST NOT join Building 0's wave
+        Entity sameRoadBld = MakeStaticObject(em, 60109, bldPrefab, new float3(0f, 0f, 500f), building: true);
+        em.SetComponentData(sameRoadBld, new Game.Buildings.Building { m_RoadEdge = roadEdges[0] });
+        blds.Add(sameRoadBld);
+
+        var replay = new SnapshotReplay { UseTempModeForBuildingUnits = true, EnableSpatialBuildingBatching = false };
+        var plan = Cascade.Plan(em, blds);
+        var snapOff = replay.CaptureDetachedSnapshot(em, plan);
+        var snapOn = replay.CaptureDetachedSnapshot(em, plan);
+        foreach (var b in blds) em.DestroyEntity(b);
+
+        // 2A. Default OFF: strictly 1 building per Frame F
+        Check(replay.StartDetachedUndo(snapOff, UndoAssetMask.All), "scenario 99B: Undo starts with spatial batching OFF");
+        UnityEngine.Time.frameCount = 7000;
+        var ecbOff = new EntityCommandBuffer();
+        replay.Step(em, ecbOff, out bool doneOff);
+        var defsOff = ReadEmittedComponents<Game.Tools.CreationDefinition>(ecbOff);
+        Check(!doneOff && defsOff.Count == 1 && (defsOff[0].m_Flags & Game.Tools.CreationFlags.Permanent) == 0,
+            "scenario 99B: EnableSpatialBuildingBatching=false emits strictly 1 Temp building per cycle");
+        replay.StopActiveUndo();
+
+        // 2B. Opt-in ON: Wave 1 emits all 8 distant buildings in ONE Temp cycle; Wave 2 emits closeBld + sameRoadBld!
+        replay.EnableSpatialBuildingBatching = true;
+        Check(replay.StartDetachedUndo(snapOn, UndoAssetMask.All), "scenario 99C: Undo starts with spatial batching ON");
+        UnityEngine.Time.frameCount = 7010;
+        var ecbWave1 = new EntityCommandBuffer();
+        replay.Step(em, ecbWave1, out bool doneW1);
+        var defsW1 = ReadEmittedComponents<Game.Tools.CreationDefinition>(ecbWave1);
+        var objsW1 = ReadEmittedComponents<Game.Tools.ObjectDefinition>(ecbWave1);
+        bool wave1Isolated = defsW1.Count == 8 && objsW1.Count == 8;
+        for (int i = 0; i < objsW1.Count && wave1Isolated; i++)
+        {
+            for (int j = i + 1; j < objsW1.Count; j++)
+            {
+                float dx = objsW1[i].m_Position.x - objsW1[j].m_Position.x;
+                float dz = objsW1[i].m_Position.z - objsW1[j].m_Position.z;
+                if (dx * dx + dz * dz <= SpatialBuildingBatcher.MinIsolationDistanceSq) wave1Isolated = false;
+            }
+        }
+        Check(!doneW1 && wave1Isolated && replay.ConsumeTempBuildingEmitted(),
+            "scenario 99C: Wave 1 batches all 8 mutually >64m distant buildings on distinct streets into 1 Temp wave");
+
+        UnityEngine.Time.frameCount = 7012;
+        var ecbWave2 = new EntityCommandBuffer();
+        replay.Step(em, ecbWave2, out _);
+        var defsW2 = ReadEmittedComponents<Game.Tools.CreationDefinition>(ecbWave2);
+        Check(defsW2.Count == 2,
+            "scenario 99C: Wave 2 emits the remaining 2 buildings (closeBld at (25,0) & sameRoadBld at (0,500), mutually >64m apart & distinct roads)");
+    }
+
+    private static void ScenarioCompactTerrainSubRectDiffStorage()
+    {
+        const int res = 256;
+        var liveHeights = new ushort[res * res];
+        for (int z = 0; z < res; z++)
+            for (int x = 0; x < res; x++)
+                liveHeights[z * res + x] = (ushort)(1000 + (z * 3 + x) % 500);
+
+        var patch = new TerrainPatchData(res, res);
+        var key = new TerrainTileKey(1, 1); // Tile covers [64..127] x [64..127]
+
+        // 1. Small 12x12 dab at [70..81] x [72..83] -> 288 bytes (vs 8192 bytes full tile)
+        Check(patch.TryCaptureSubRectFromSampler(key, 70, 81, 72, 83, (x, z) => liveHeights[z * res + x]),
+            "scenario 100A: captures initial 12x12 sub-rect");
+        var sub = patch.Tiles[key];
+        Check(sub.LocalMinX == 6 && sub.LocalMinZ == 8 && sub.Width == 12 && sub.Height == 12 &&
+              patch.EstimatedBytes == 12 * 12 * 2 && !sub.IsFullTile,
+            "scenario 100A: sub-rect stores tight 12x12 slice (288 bytes, >96% reduction vs 64x64 tile)");
+
+        // 2. Mutate heightmap inside first dab to 9999, then extend stroke to [78..93] x [72..87]
+        ushort orig75_75 = liveHeights[75 * res + 75];
+        ushort orig90_85 = liveHeights[85 * res + 90];
+        for (int z = 72; z <= 83; z++)
+            for (int x = 70; x <= 81; x++)
+                liveHeights[z * res + x] = 9999;
+
+        Check(patch.TryCaptureSubRectFromSampler(key, 78, 93, 72, 87, (x, z) => liveHeights[z * res + x]),
+            "scenario 100B: overlapping brush frame expands sub-rect to union");
+        Check(sub.LocalMinX == 6 && sub.LocalMinZ == 8 && sub.Width == 24 && sub.Height == 16,
+            "scenario 100B: union rect spans [70..93] x [72..87] (24x16)");
+
+        // Build GPU copy batch and verify lossless restore: (75,75) == orig75_75 (NOT 9999!), (90,85) == orig90_85
+        var batches = patch.BuildCopyBatches((x, z) => liveHeights[z * res + x]);
+        Check(batches.Count == 1 && batches[0].DstX == 70 && batches[0].DstY == 72 &&
+              batches[0].Width == 24 && batches[0].Height == 16,
+            "scenario 100B: BuildCopyBatches emits tight 24x16 GPU batch at (70,72)");
+        ushort restored75_75 = batches[0].Pixels[(75 - 72) * 24 + (75 - 70)];
+        ushort restored90_85 = batches[0].Pixels[(85 - 72) * 24 + (90 - 70)];
+        Check(restored75_75 == orig75_75 && restored90_85 == orig90_85,
+            "scenario 100B: First-Write-Wins preserved pre-stroke (75,75) and sampled newly exposed (90,85) losslessly");
+
+        // 3. >75% dirty area automatically promotes to full 64x64 tile
+        var key2 = new TerrainTileKey(2, 2); // [128..191] x [128..191]
+        Check(patch.TryCaptureSubRectFromSampler(key2, 128, 185, 128, 185, (x, z) => liveHeights[z * res + x]) &&
+              patch.Tiles[key2].IsFullTile && patch.Tiles[key2].Width == 64 && patch.Tiles[key2].Height == 64,
+            "scenario 100C: dirty rect >75% of tile area promotes automatically to full 64x64 tile");
+    }
+
+    private static void ScenarioJumpToStepMultiStepUndoQueue()
+    {
+        bool prevRuntime = Mod.RuntimeActive;
+        var prevReplay = Mod.Replay;
+        try
+        {
+            Mod.RuntimeActive = true;
+            var world = new World();
+            var em = world.EntityManager;
+            var tools = world.GetOrCreateSystemManaged<Game.Tools.ToolSystem>();
+            tools.activeTool = new Game.Tools.ToolBaseSystem { toolID = "Object Tool" };
+            tools.actionMode = Game.GameMode.Game;
+
+            var replaySys = world.GetOrCreateSystemManaged<UndoReplaySystem>();
+            var barrier = world.GetOrCreateSystemManaged<Game.Tools.ToolOutputBarrier>();
+            replaySys.CreateForTest();
+            CreateGlobalUndoQueries(em, out var tempQ, out var zoneQ, out _, out var createdQ);
+
+            Entity propPrefab = MakeObjectPrefab(em, 60200);
+            var stepIds = new List<int>();
+            var createdProps = new List<Entity>();
+            for (int i = 0; i < 5; i++)
+            {
+                Entity p = MakeStaticObject(em, 60210 + i * 2, propPrefab, new float3(i * 10f, 0f, 0f), building: false);
+                Entity t = MakeStaticObject(em, 60211 + i * 2, propPrefab, new float3(i * 10f, 0f, 0f), building: false);
+                em.AddComponentData(t, new Game.Tools.Temp { m_Flags = Game.Tools.TempFlags.Create });
+                UnityEngine.Time.frameCount = 7100 + i * 10;
+                replaySys.History.OnPreApply(em, tools, replaySys.Snapshots, tempQ, zoneQ);
+                em.DestroyEntity(t);
+                em.AddComponentData(p, new Game.Common.Created());
+                em.AddComponentData(p, new Game.Common.Applied());
+                replaySys.History.OnPostApply(em, createdQ);
+                em.RemoveComponent<Game.Common.Created>(p);
+                replaySys.History.FlushOpenStroke();
+                stepIds.Add(replaySys.History.PeekTopTransaction().StepId);
+                createdProps.Add(p);
+            }
+
+            Check(replaySys.History.HistoryDepth == 5, "scenario 101: recorded 5 distinct history steps");
+            Check(replaySys.RequestUndoToStep(stepIds[0]) && replaySys.HasActiveBatchUndo && replaySys.BatchUndoTotal == 5,
+                "scenario 101: RequestUndoToStep(oldest) queues all 5 steps");
+
+            // Drive replay loop across frames; destroy any entity receiving Deleted from ECB
+            int frame = 7200;
+            for (int tick = 0; tick < 80 && (replaySys.HasActiveBatchUndo || replaySys.History.HasActiveUndo); tick++)
+            {
+                UnityEngine.Time.frameCount = frame++;
+                barrier.ClearBuffer();
+                replaySys.UpdateForTest();
+                if (barrier.CurrentBuffer != null)
+                {
+                    foreach (var cmd in barrier.CurrentBuffer.Commands)
+                    {
+                        if (cmd.Type == typeof(Game.Common.Deleted) && em.Exists(cmd.Entity))
+                        {
+                            em.DestroyEntity(cmd.Entity);
+                        }
+                    }
+                }
+            }
+
+            bool allDeleted = createdProps.All(p => !em.Exists(p));
+            Check(allDeleted && !replaySys.HasActiveBatchUndo &&
+                  replaySys.History.HistoryDepth == 0 && replaySys.History.RedoHistoryDepth == 5,
+                "scenario 101: all 5 steps undid sequentially via Jump-to-Step and pushed 5 symmetric Redo entries");
+
+            replaySys.DestroyForTest();
+        }
+        finally
+        {
+            Mod.RuntimeActive = prevRuntime;
+            Mod.Replay = prevReplay;
+        }
+    }
+
+    private static void ScenarioJumpToStepConflictHardBrake()
+    {
+        bool prevRuntime = Mod.RuntimeActive;
+        var prevReplay = Mod.Replay;
+        try
+        {
+            Mod.RuntimeActive = true;
+            var world = new World();
+            var em = world.EntityManager;
+            var tools = world.GetOrCreateSystemManaged<Game.Tools.ToolSystem>();
+            tools.activeTool = new Game.Tools.ToolBaseSystem { toolID = "Object Tool" };
+            tools.actionMode = Game.GameMode.Game;
+
+            var replaySys = world.GetOrCreateSystemManaged<UndoReplaySystem>();
+            var barrier = world.GetOrCreateSystemManaged<Game.Tools.ToolOutputBarrier>();
+            replaySys.CreateForTest();
+            CreateGlobalUndoQueries(em, out var tempQ, out var zoneQ, out _, out var createdQ);
+
+            Entity propPrefab = MakeObjectPrefab(em, 60300);
+            Entity netPrefab = em.Make(60301);
+            em.AddComponentData(netPrefab, new Game.Prefabs.NetData());
+
+            // Step 1 & Step 2: two props
+            int step1Id = 0;
+            for (int i = 0; i < 2; i++)
+            {
+                Entity p = MakeStaticObject(em, 60310 + i * 2, propPrefab, new float3(i * 10f, 0f, 0f), building: false);
+                Entity t = MakeStaticObject(em, 60311 + i * 2, propPrefab, new float3(i * 10f, 0f, 0f), building: false);
+                em.AddComponentData(t, new Game.Tools.Temp { m_Flags = Game.Tools.TempFlags.Create });
+                UnityEngine.Time.frameCount = 7300 + i * 10;
+                replaySys.History.OnPreApply(em, tools, replaySys.Snapshots, tempQ, zoneQ);
+                em.DestroyEntity(t);
+                em.AddComponentData(p, new Game.Common.Created());
+                em.AddComponentData(p, new Game.Common.Applied());
+                replaySys.History.OnPostApply(em, createdQ);
+                em.RemoveComponent<Game.Common.Created>(p);
+                replaySys.History.FlushOpenStroke();
+                if (i == 0) step1Id = replaySys.History.PeekTopTransaction().StepId;
+            }
+
+            // Step 3: road upgrade (which we will externally mutate to force UndoRoadConflict!)
+            Entity n1 = MakeJunctionAt(em, 60320, new float3(0, 0, 20));
+            Entity n2 = MakeJunctionAt(em, 60321, new float3(40, 0, 20));
+            Entity edge = MakeEdge(em, 60322, netPrefab, n1, n2, 0f, 40f);
+            tools.activeTool.toolID = "Upgrade Tool";
+            Entity tEdge = em.Make(60323);
+            em.AddComponentData(tEdge, new Game.Tools.Temp { m_Original = edge, m_Flags = Game.Tools.TempFlags.Upgrade });
+            em.AddComponentData(tEdge, new Game.Net.Edge { m_Start = n1, m_End = n2 });
+            UnityEngine.Time.frameCount = 7330;
+            replaySys.History.OnPreApply(em, tools, replaySys.Snapshots, tempQ, zoneQ);
+            em.AddComponentData(edge, new Game.Net.Upgraded
+            {
+                m_Flags = new Game.Prefabs.CompositionFlags(Game.Prefabs.CompositionFlags.General.Edge, Game.Prefabs.CompositionFlags.Side.WideSidewalk, default),
+            });
+            em.DestroyEntity(tEdge);
+            replaySys.History.OnPostApply(em, createdQ);
+            replaySys.History.FlushOpenStroke();
+
+            // Step 4: top prop
+            tools.activeTool.toolID = "Object Tool";
+            Entity p4 = MakeStaticObject(em, 60330, propPrefab, new float3(50f, 0f, 0f), building: false);
+            Entity t4 = MakeStaticObject(em, 60331, propPrefab, new float3(50f, 0f, 0f), building: false);
+            em.AddComponentData(t4, new Game.Tools.Temp { m_Flags = Game.Tools.TempFlags.Create });
+            UnityEngine.Time.frameCount = 7340;
+            replaySys.History.OnPreApply(em, tools, replaySys.Snapshots, tempQ, zoneQ);
+            em.DestroyEntity(t4);
+            em.AddComponentData(p4, new Game.Common.Created());
+            em.AddComponentData(p4, new Game.Common.Applied());
+            replaySys.History.OnPostApply(em, createdQ);
+            em.RemoveComponent<Game.Common.Created>(p4);
+            replaySys.History.FlushOpenStroke();
+
+            // External edit mutates edge prefab so Step 3 will hit UndoRoadConflict
+            Entity otherNetPrefab = em.Make(60335);
+            em.SetComponentData(edge, new Game.Prefabs.PrefabRef { m_Prefab = otherNetPrefab });
+
+            Check(replaySys.RequestUndoToStep(step1Id) && replaySys.BatchUndoTotal == 4,
+                "scenario 102: Jump-to-Step starts 4-step batch");
+
+            int frame = 7400;
+            for (int tick = 0; tick < 50 && (replaySys.HasActiveBatchUndo || replaySys.History.HasActiveUndo); tick++)
+            {
+                UnityEngine.Time.frameCount = frame++;
+                barrier.ClearBuffer();
+                replaySys.UpdateForTest();
+                if (barrier.CurrentBuffer != null)
+                {
+                    foreach (var cmd in barrier.CurrentBuffer.Commands)
+                    {
+                        if (cmd.Type == typeof(Game.Common.Deleted) && em.Exists(cmd.Entity))
+                        {
+                            em.DestroyEntity(cmd.Entity);
+                        }
+                    }
+                }
+            }
+
+            var uiAfter = replaySys.History.GetSelectiveUiSnapshot(UndoAssetMask.All, replaySys.Snapshots);
+            Check(!em.Exists(p4) &&
+                  uiAfter.FinishedNotice == "UndoRoadConflict" &&
+                  !replaySys.HasActiveBatchUndo &&
+                  replaySys.History.HistoryDepth == 2,
+                "scenario 102: Jump-to-Step hard-brakes immediately on Step 3 UndoRoadConflict, leaving Steps 1 & 2 safely untouched");
+
+            // Pause immediately cancels an active batch queue
+            Check(replaySys.RequestUndoToStep(step1Id) && replaySys.HasActiveBatchUndo,
+                "scenario 102: second 2-step batch starts");
+            replaySys.Pause();
+            Check(!replaySys.HasActiveBatchUndo && replaySys.BatchUndoTotal == 0,
+                "scenario 102: Pause() clears remaining batch undo queue immediately");
+
+            replaySys.DestroyForTest();
+        }
+        finally
+        {
+            Mod.RuntimeActive = prevRuntime;
+            Mod.Replay = prevReplay;
+        }
+    }
+
+    private static void ScenarioRouteStyleMetadataWatcherUndoRedo()
+    {
+        bool prevRuntime = Mod.RuntimeActive;
+        bool prevRouteStyle = Mod.Settings.UndoTrackRouteStyle;
+        bool prevPolicies = Mod.Settings.UndoTrackPoliciesAndNames;
+        var prevReplay = Mod.Replay;
+        try
+        {
+            Mod.RuntimeActive = true;
+            Mod.Settings.UndoTrackRouteStyle = false;
+            Mod.Settings.UndoTrackPoliciesAndNames = false;
+
+            var world = new World();
+            var em = world.EntityManager;
+            var tools = world.GetOrCreateSystemManaged<Game.Tools.ToolSystem>();
+            tools.activeTool = new Game.Tools.ToolBaseSystem { toolID = "Default Tool" };
+            tools.actionMode = Game.GameMode.Game;
+
+            var replaySys = world.GetOrCreateSystemManaged<UndoReplaySystem>();
+            var watchSys = world.GetOrCreateSystemManaged<UndoMetadataWatchSystem>();
+            var barrier = world.GetOrCreateSystemManaged<Game.Tools.ToolOutputBarrier>();
+            replaySys.CreateForTest();
+            watchSys.CreateForTest();
+
+            Entity routePrefab = em.Make(60400);
+            Entity vehPrefabA = em.Make(60401);
+            Entity vehPrefabB = em.Make(60402);
+            Entity route = em.Make(60410);
+            em.AddComponentData(route, new Game.Routes.Route());
+            em.AddComponentData(route, new Game.Prefabs.PrefabRef { m_Prefab = routePrefab });
+            em.AddComponentData(route, new Game.Routes.Color { m_Color = new UnityEngine.Color32(255, 0, 0, 255) });
+            var vBuf = em.AddBuffer<Game.Routes.VehicleModel>(route);
+            vBuf.Add(new Game.Routes.VehicleModel { m_PrimaryPrefab = vehPrefabA });
+            var mBuf = em.AddBuffer<Game.Routes.RouteModifier>(route);
+            mBuf.Add(new Game.Routes.RouteModifier { m_Delta = new float2(10f, 0f) });
+
+            tools.selected = route;
+
+            // 1. Default OFF: zero polls even across 10 updates
+            for (int f = 7500; f < 7510; f++)
+            {
+                UnityEngine.Time.frameCount = f;
+                watchSys.UpdateForTest();
+            }
+            Check(watchSys.PollCountForTest == 0 && replaySys.History.HistoryDepth == 0,
+                "scenario 103A: UndoMetadataWatchSystem does zero work when both opt-in toggles are false");
+
+            // 2. Enable UndoTrackRouteStyle: baseline frame, then drag color/model/modifier over 3 frames -> 1 coalesced step after 15-frame debounce
+            Mod.Settings.UndoTrackRouteStyle = true;
+            UnityEngine.Time.frameCount = 7520;
+            watchSys.UpdateForTest(); // Baseline captured
+
+            UnityEngine.Time.frameCount = 7521;
+            em.SetComponentData(route, new Game.Routes.Color { m_Color = new UnityEngine.Color32(0, 128, 255, 255) });
+            watchSys.UpdateForTest();
+
+            UnityEngine.Time.frameCount = 7522;
+            vBuf.Clear();
+            vBuf.Add(new Game.Routes.VehicleModel { m_PrimaryPrefab = vehPrefabB });
+            watchSys.UpdateForTest();
+
+            UnityEngine.Time.frameCount = 7523;
+            mBuf.Clear();
+            mBuf.Add(new Game.Routes.RouteModifier { m_Delta = new float2(25f, 0f) });
+            watchSys.UpdateForTest();
+
+            // Not flushed yet before 15 frames elapsed
+            UnityEngine.Time.frameCount = 7530;
+            watchSys.UpdateForTest();
+            Check(replaySys.History.HistoryDepth == 0, "scenario 103B: debounce holds dirty slider changes before 15 idle frames");
+
+            // Frame 7538 (7523 + 15): flushes 1 coalesced Metadata transaction
+            UnityEngine.Time.frameCount = 7538;
+            watchSys.UpdateForTest();
+            var top = replaySys.History.PeekTopTransaction();
+            Check(replaySys.History.HistoryDepth == 1 && top != null && top.Kind == GlobalUndoActionKind.Metadata &&
+                  top.MetadataChanges.Count == 1 &&
+                  (top.MetadataChanges[0].Flags & (MetadataChangeFlags.RouteColor | MetadataChangeFlags.RouteVehicleModel | MetadataChangeFlags.RouteModifiers)) ==
+                  (MetadataChangeFlags.RouteColor | MetadataChangeFlags.RouteVehicleModel | MetadataChangeFlags.RouteModifiers),
+                "scenario 103B: debounced route style changes coalesce into 1 Metadata transaction capturing Color, VehicleModel & RouteModifier");
+
+            // Undo restores Red + vehPrefabA + delta(10,0) + Updated
+            Check(replaySys.History.StartOrResumeUndo(UndoAssetMask.All, replaySys.Snapshots), "scenario 103C: Route style Undo starts");
+            barrier.ClearBuffer();
+            replaySys.History.TickReplay(em, barrier, null, null, null, null, replaySys.Snapshots, out bool doneUndo);
+            var colCmd = barrier.CurrentBuffer.Commands.FirstOrDefault(c => c.Entity == route && c.Type == typeof(Game.Routes.Color));
+            var vehCmd = barrier.CurrentBuffer.Commands.FirstOrDefault(c => c.Entity == route && c.Type == typeof(Game.Routes.VehicleModel));
+            var modCmd = barrier.CurrentBuffer.Commands.FirstOrDefault(c => c.Entity == route && c.Type == typeof(Game.Routes.RouteModifier));
+            var vehRestored = vehCmd?.Value as DynamicBuffer<Game.Routes.VehicleModel>;
+            var modRestored = modCmd?.Value as DynamicBuffer<Game.Routes.RouteModifier>;
+            Check(doneUndo && colCmd != null && ((Game.Routes.Color)colCmd.Value).m_Color.r == 255 &&
+                  vehRestored != null && vehRestored.Count == 1 && vehRestored[0].m_PrimaryPrefab == vehPrefabA &&
+                  modRestored != null && modRestored.Count == 1 && math.abs(modRestored[0].m_Delta.x - 10f) < 1e-3f &&
+                  barrier.CurrentBuffer.Commands.Any(c => c.Entity == route && c.Type == typeof(Game.Common.Updated)),
+                "scenario 103C: Route style Undo restores Color, VehicleModel, RouteModifier and marks Updated");
+
+            // Apply undo state to EM -> Redo restores Blue + vehPrefabB + delta(25,0)
+            em.SetComponentData(route, new Game.Routes.Color { m_Color = new UnityEngine.Color32(255, 0, 0, 255) });
+            vBuf.Clear(); vBuf.Add(new Game.Routes.VehicleModel { m_PrimaryPrefab = vehPrefabA });
+            mBuf.Clear(); mBuf.Add(new Game.Routes.RouteModifier { m_Delta = new float2(10f, 0f) });
+            Check(replaySys.History.StartOrResumeRedo(UndoAssetMask.All, replaySys.Snapshots), "scenario 103D: Route style Redo starts");
+            barrier.ClearBuffer();
+            replaySys.History.TickReplay(em, barrier, null, null, null, null, replaySys.Snapshots, out bool doneRedo);
+            var redoCol = barrier.CurrentBuffer.Commands.FirstOrDefault(c => c.Entity == route && c.Type == typeof(Game.Routes.Color));
+            Check(doneRedo && redoCol != null && ((Game.Routes.Color)redoCol.Value).m_Color.b == 255,
+                "scenario 103D: Route style Redo re-applies Blue route style cleanly");
+
+            replaySys.DestroyForTest();
+        }
+        finally
+        {
+            Mod.Settings.UndoTrackRouteStyle = prevRouteStyle;
+            Mod.Settings.UndoTrackPoliciesAndNames = prevPolicies;
+            Mod.RuntimeActive = prevRuntime;
+            Mod.Replay = prevReplay;
+        }
+    }
+
+    private static void ScenarioPolicyAndCustomNameUndoRedo()
+    {
+        bool prevRuntime = Mod.RuntimeActive;
+        bool prevPolicies = Mod.Settings.UndoTrackPoliciesAndNames;
+        var prevReplay = Mod.Replay;
+        try
+        {
+            Mod.RuntimeActive = true;
+            Mod.Settings.UndoTrackPoliciesAndNames = true;
+
+            var world = new World();
+            var em = world.EntityManager;
+            var tools = world.GetOrCreateSystemManaged<Game.Tools.ToolSystem>();
+            tools.activeTool = new Game.Tools.ToolBaseSystem { toolID = "Default Tool" };
+            tools.actionMode = Game.GameMode.Game;
+            var nameSys = world.GetOrCreateSystemManaged<Game.UI.NameSystem>();
+
+            var replaySys = world.GetOrCreateSystemManaged<UndoReplaySystem>();
+            var watchSys = world.GetOrCreateSystemManaged<UndoMetadataWatchSystem>();
+            var barrier = world.GetOrCreateSystemManaged<Game.Tools.ToolOutputBarrier>();
+            replaySys.CreateForTest();
+            watchSys.CreateForTest();
+
+            Entity distPrefab = em.Make(60500);
+            Entity policyPrefab = em.Make(60501);
+            Entity district = em.Make(60510);
+            em.AddComponentData(district, new Game.Areas.Area());
+            em.AddComponentData(district, new Game.Areas.District());
+            em.AddComponentData(district, new Game.Prefabs.PrefabRef { m_Prefab = distPrefab });
+            var pBuf = em.AddBuffer<Game.Policies.Policy>(district);
+
+            // Select district -> baseline
+            tools.selected = district;
+            UnityEngine.Time.frameCount = 7600;
+            watchSys.UpdateForTest();
+
+            // Enable a policy & set custom name, then deselect (triggers immediate flush!)
+            pBuf.Add(new Game.Policies.Policy(policyPrefab, Game.Policies.PolicyFlags.Active, 1f));
+            nameSys.SetCustomName(district, "星辰新区");
+            UnityEngine.Time.frameCount = 7601;
+            watchSys.UpdateForTest();
+
+            tools.selected = Entity.Null;
+            UnityEngine.Time.frameCount = 7602;
+            watchSys.UpdateForTest();
+
+            var top = replaySys.History.PeekTopTransaction();
+            Check(replaySys.History.HistoryDepth == 1 && top != null && top.Kind == GlobalUndoActionKind.Metadata &&
+                  top.PrimaryLabel == "星辰新区" &&
+                  (top.MetadataChanges[0].Flags & (MetadataChangeFlags.Policies | MetadataChangeFlags.CustomName)) ==
+                  (MetadataChangeFlags.Policies | MetadataChangeFlags.CustomName),
+                "scenario 104A: deselecting immediately flushes District Policy + CustomName Metadata transaction with PrimaryLabel");
+
+            // Undo reverts Policy buffer to empty AND clears custom name via NameSystem
+            Check(replaySys.History.StartOrResumeUndo(UndoAssetMask.All, replaySys.Snapshots), "scenario 104B: Policy/Name Undo starts");
+            barrier.ClearBuffer();
+            replaySys.History.TickReplay(em, barrier, null, null, null, null, replaySys.Snapshots, out bool doneUndo, false, nameSys);
+            var polCmd = barrier.CurrentBuffer.Commands.FirstOrDefault(c => c.Entity == district && c.Type == typeof(Game.Policies.Policy));
+            var polRestored = polCmd?.Value as DynamicBuffer<Game.Policies.Policy>;
+            Check(doneUndo && polRestored != null && polRestored.Count == 0 &&
+                  !nameSys.TryGetCustomName(district, out _),
+                "scenario 104B: Undo clears district Policy buffer and restores empty default name");
+
+            // Apply empty policy buffer to EM -> Redo restores Policy & "星辰新区"
+            pBuf.Clear();
+            Check(replaySys.History.StartOrResumeRedo(UndoAssetMask.All, replaySys.Snapshots), "scenario 104C: Policy/Name Redo starts");
+            barrier.ClearBuffer();
+            replaySys.History.TickReplay(em, barrier, null, null, null, null, replaySys.Snapshots, out bool doneRedo, false, nameSys);
+            var polRedoCmd = barrier.CurrentBuffer.Commands.FirstOrDefault(c => c.Entity == district && c.Type == typeof(Game.Policies.Policy));
+            var polRedo = polRedoCmd?.Value as DynamicBuffer<Game.Policies.Policy>;
+            Check(doneRedo && polRedo != null && polRedo.Count == 1 && polRedo[0].m_Policy == policyPrefab &&
+                  nameSys.TryGetCustomName(district, out string redoName) && redoName == "星辰新区",
+                "scenario 104C: Redo restores Policy and custom name '星辰新区'");
+
+            // External rename causes conflict guard to skip safely without overwriting
+            pBuf.Add(new Game.Policies.Policy(policyPrefab, Game.Policies.PolicyFlags.Active, 1f));
+            nameSys.SetCustomName(district, "手动改名");
+            Check(replaySys.History.StartOrResumeUndo(UndoAssetMask.All, replaySys.Snapshots), "scenario 104D: Conflict Undo starts");
+            barrier.ClearBuffer();
+            replaySys.History.TickReplay(em, barrier, null, null, null, null, replaySys.Snapshots, out bool doneConflict, false, nameSys);
+            var uiState = replaySys.History.GetGlobalUiState(tools);
+            Check(doneConflict && nameSys.TryGetCustomName(district, out string keptName) && keptName == "手动改名" &&
+                  uiState.ToastSkipReason == "moved_target:1",
+                "scenario 104D: external custom-name drift skips safely without clobbering and reports moved_target:1");
+
+            replaySys.DestroyForTest();
+        }
+        finally
+        {
+            Mod.Settings.UndoTrackPoliciesAndNames = prevPolicies;
+            Mod.RuntimeActive = prevRuntime;
+            Mod.Replay = prevReplay;
+        }
+    }
 }

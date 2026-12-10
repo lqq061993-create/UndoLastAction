@@ -17,6 +17,7 @@ import {
     stopUndo,
     toggleGlobalUndoPanel,
     undoLastDelete,
+    undoToHistoryStep,
     useGlobalUndoState,
     useUndoState,
 } from "./bindings";
@@ -56,6 +57,8 @@ function formatKindLabel(kind: string, t: (id: string, fallback: string) => stri
             return t("UndoLastAction.GlobalUndoKindSurface", "Surface / Lot");
         case "route":
             return t("UndoLastAction.GlobalUndoKindRoute", "Transport Route");
+        case "metadata":
+            return t("UndoLastAction.GlobalUndoKindMetadata", "Style / Policy / Name");
         case "mixed":
             return t("UndoLastAction.GlobalUndoKindMixed", "Mixed Action");
         default:
@@ -295,9 +298,11 @@ export function GlobalUndoOverlay(): JSX.Element | null {
     }, [canUse]);
 
     const [nowSec, setNowSec] = React.useState<number>(() => Math.floor(Date.now() / 1000));
+    const [confirmJumpStepId, setConfirmJumpStepId] = React.useState<number>(-1);
 
     React.useEffect(() => {
         if (!globalUndo.panelOpen) {
+            setConfirmJumpStepId(-1);
             return;
         }
         setNowSec(Math.floor(Date.now() / 1000));
@@ -308,6 +313,12 @@ export function GlobalUndoOverlay(): JSX.Element | null {
             window.clearInterval(timer);
         };
     }, [globalUndo.panelOpen]);
+
+    React.useEffect(() => {
+        if (confirmJumpStepId > 0 && !globalUndo.history.some((h) => h.id === confirmJumpStepId)) {
+            setConfirmJumpStepId(-1);
+        }
+    }, [confirmJumpStepId, globalUndo.history]);
 
     React.useEffect(() => {
         if (!canUse || !globalUndo.panelOpen) {
@@ -497,6 +508,13 @@ export function GlobalUndoOverlay(): JSX.Element | null {
 
                             {undo.inProgress && (
                                 <div className={styles.popoverProgressWrap}>
+                                    {globalUndo.batchUndoTotal > 1 && (
+                                        <div className={styles.batchProgressPill}>
+                                            {t("UndoLastAction.GlobalUndoBatchProgress", "Batch undo: step {0} / {1}")
+                                                .replace("{0}", String(globalUndo.batchUndoCurrent))
+                                                .replace("{1}", String(globalUndo.batchUndoTotal))}
+                                        </div>
+                                    )}
                                     <UndoProgressBanner
                                         restoredCount={undo.restoredCount}
                                         skippedCount={undo.skippedCount}
@@ -616,7 +634,10 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                             </span>
                                         </div>
                                     ) : (
-                                        globalUndo.history.map((entry, idx) => (
+                                        globalUndo.history.map((entry, idx) => {
+                                            const isConfirmingJump = confirmJumpStepId === entry.id;
+                                            const canJumpHere = idx >= 1 && undo.canUndo && undo.compatCanUndo && !undo.busy;
+                                            return (
                                             <div
                                                 key={entry.id}
                                                 className={idx === 0 ? styles.historyRowTop : styles.historyRow}
@@ -628,51 +649,103 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                                     if (entry.hasBounds) focusHistoryStep(entry.id);
                                                 }}
                                             >
-                                                <div className={styles.historyLeft}>
-                                                    <span
-                                                        className={
-                                                            idx === 0 ? styles.historyIndexTagTop : styles.historyIndexTag
-                                                        }
-                                                    >
-                                                        {idx === 0
-                                                            ? t("UndoLastAction.GlobalUndoLatestTag", "Next")
-                                                            : `#${idx + 1}`}
-                                                    </span>
-                                                    <div className={styles.historyInfo}>
-                                                        <span className={styles.historyKindText}>
-                                                            {formatKindLabel(entry.kind, t)}
-                                                            {entry.label ? ` · ${entry.label}` : ""}
+                                                <div className={styles.historyRowMain}>
+                                                    <div className={styles.historyLeft}>
+                                                        <span
+                                                            className={
+                                                                idx === 0 ? styles.historyIndexTagTop : styles.historyIndexTag
+                                                            }
+                                                        >
+                                                            {idx === 0
+                                                                ? t("UndoLastAction.GlobalUndoLatestTag", "Next")
+                                                                : `#${idx + 1}`}
                                                         </span>
-                                                        <span className={styles.historyMetaText}>
-                                                            {formatEntryDetail(entry, t)}
+                                                        <div className={styles.historyInfo}>
+                                                            <span className={styles.historyKindText}>
+                                                                {formatKindLabel(entry.kind, t)}
+                                                                {entry.label ? ` · ${entry.label}` : ""}
+                                                            </span>
+                                                            <span className={styles.historyMetaText}>
+                                                                {formatEntryDetail(entry, t)}
+                                                            </span>
+                                                        </div>
+                                                    </div>
+                                                    <div className={styles.historyRightGroup}>
+                                                        <span className={styles.historyRight}>
+                                                            {formatRelativeTime(entry.ts, nowSec, entry.id, t)}
                                                         </span>
+                                                        {canJumpHere && (
+                                                            <Tooltip
+                                                                tooltip={t(
+                                                                    "UndoLastAction.GlobalUndoJumpToStepTooltip",
+                                                                    "Undo multiple steps back through this entry"
+                                                                )}
+                                                                delayTime={0}
+                                                            >
+                                                                <Button
+                                                                    variant="flat"
+                                                                    focusKey={focusDisabledKey}
+                                                                    className={styles.historyJumpBtn}
+                                                                    onSelect={() => setConfirmJumpStepId(isConfirmingJump ? -1 : entry.id)}
+                                                                >
+                                                                    ↩
+                                                                </Button>
+                                                            </Tooltip>
+                                                        )}
+                                                        {entry.hasBounds && (
+                                                            <Tooltip
+                                                                tooltip={t(
+                                                                    "UndoLastAction.GlobalUndoFocusCameraTooltip",
+                                                                    "Focus camera on this step's location (or double-click row)"
+                                                                )}
+                                                                delayTime={0}
+                                                            >
+                                                                <Button
+                                                                    variant="flat"
+                                                                    focusKey={focusDisabledKey}
+                                                                    className={styles.historyFocusBtn}
+                                                                    onSelect={() => focusHistoryStep(entry.id)}
+                                                                >
+                                                                    ⌖
+                                                                </Button>
+                                                            </Tooltip>
+                                                        )}
                                                     </div>
                                                 </div>
-                                                <div className={styles.historyRightGroup}>
-                                                    <span className={styles.historyRight}>
-                                                        {formatRelativeTime(entry.ts, nowSec, entry.id, t)}
-                                                    </span>
-                                                    {entry.hasBounds && (
-                                                        <Tooltip
-                                                            tooltip={t(
-                                                                "UndoLastAction.GlobalUndoFocusCameraTooltip",
-                                                                "Focus camera on this step's location (or double-click row)"
+                                                {isConfirmingJump && (
+                                                    <div className={styles.jumpConfirmRow}>
+                                                        <span className={styles.jumpConfirmText}>
+                                                            {t("UndoLastAction.GlobalUndoJumpConfirm", "Undo {0} steps?").replace(
+                                                                "{0}",
+                                                                String(idx + 1)
                                                             )}
-                                                            delayTime={0}
-                                                        >
+                                                        </span>
+                                                        <div className={styles.jumpConfirmBtns}>
                                                             <Button
                                                                 variant="flat"
                                                                 focusKey={focusDisabledKey}
-                                                                className={styles.historyFocusBtn}
-                                                                onSelect={() => focusHistoryStep(entry.id)}
+                                                                className={styles.jumpConfirmOkBtn}
+                                                                onSelect={() => {
+                                                                    setConfirmJumpStepId(-1);
+                                                                    undoToHistoryStep(entry.id);
+                                                                }}
                                                             >
-                                                                ⌖
+                                                                {t("UndoLastAction.GlobalUndoConfirmBtn", "Confirm")}
                                                             </Button>
-                                                        </Tooltip>
-                                                    )}
-                                                </div>
+                                                            <Button
+                                                                variant="flat"
+                                                                focusKey={focusDisabledKey}
+                                                                className={styles.jumpConfirmCancelBtn}
+                                                                onSelect={() => setConfirmJumpStepId(-1)}
+                                                            >
+                                                                {t("UndoLastAction.GlobalUndoCancelBtn", "Cancel")}
+                                                            </Button>
+                                                        </div>
+                                                    </div>
+                                                )}
                                             </div>
-                                        ))
+                                            );
+                                        })
                                     )}
                                 </div>
                             </div>
@@ -774,8 +847,11 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                         <div className={styles.floatingTitleGroup}>
                                             <img src={GLOW_ICON} className={styles.titleSparkle} alt="" />
                                             <span className={styles.floatingTitle}>
-                                                {t("UndoLastAction.GlobalUndoTitle", "Undo Last Action")} ·{" "}
-                                                {formatKindLabel(globalUndo.activeKind, t)}
+                                                {globalUndo.batchUndoTotal > 1
+                                                    ? t("UndoLastAction.GlobalUndoBatchProgress", "Batch undo: step {0} / {1}")
+                                                          .replace("{0}", String(globalUndo.batchUndoCurrent))
+                                                          .replace("{1}", String(globalUndo.batchUndoTotal))
+                                                    : `${t("UndoLastAction.GlobalUndoTitle", "Undo Last Action")} · ${formatKindLabel(globalUndo.activeKind, t)}`}
                                             </span>
                                         </div>
                                     </div>

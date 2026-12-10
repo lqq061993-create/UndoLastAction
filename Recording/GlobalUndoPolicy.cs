@@ -19,6 +19,7 @@ namespace UndoLastAction
         Route = 10,
         SurfaceArea = 11,
         ServiceUpgrade = 12,
+        Metadata = 13,
     }
 
     public enum GlobalUndoExecutionPhase
@@ -33,6 +34,7 @@ namespace UndoLastAction
         WaitingPostInPlaceNets = 7,
         RestoringInPlaceObjectsAndAreas = 8,
         RestoringRoutes = 9,
+        RestoringMetadata = 10,
     }
 
     public enum ThirdPartyBuildModKind
@@ -65,6 +67,8 @@ namespace UndoLastAction
         public bool TrackAreaDistrict;
         public bool TrackSurfacesAndLots;
         public bool TrackRoutes;
+        public bool TrackRouteStyle;
+        public bool TrackPoliciesAndNames;
         public bool CoalesceBrushStrokes;
 
         public static GlobalUndoTrackOptions AllEnabled => new GlobalUndoTrackOptions
@@ -79,11 +83,13 @@ namespace UndoLastAction
             TrackAreaDistrict = true,
             TrackSurfacesAndLots = true,
             TrackRoutes = true,
+            TrackRouteStyle = true,
+            TrackPoliciesAndNames = true,
             CoalesceBrushStrokes = true,
         };
 
         public bool AnyCategoryEnabled =>
-            TrackBuild || TrackBulldoze || TrackUpgrade || TrackZone || TrackTerrain || TrackRelocate || TrackAreaDistrict || TrackSurfacesAndLots || TrackRoutes;
+            TrackBuild || TrackBulldoze || TrackUpgrade || TrackZone || TrackTerrain || TrackRelocate || TrackAreaDistrict || TrackSurfacesAndLots || TrackRoutes || TrackRouteStyle || TrackPoliciesAndNames;
 
         public bool Equals(GlobalUndoTrackOptions other) =>
             Enabled == other.Enabled &&
@@ -96,6 +102,8 @@ namespace UndoLastAction
             TrackAreaDistrict == other.TrackAreaDistrict &&
             TrackSurfacesAndLots == other.TrackSurfacesAndLots &&
             TrackRoutes == other.TrackRoutes &&
+            TrackRouteStyle == other.TrackRouteStyle &&
+            TrackPoliciesAndNames == other.TrackPoliciesAndNames &&
             CoalesceBrushStrokes == other.CoalesceBrushStrokes;
 
         public override bool Equals(object obj) => obj is GlobalUndoTrackOptions other && Equals(other);
@@ -114,6 +122,8 @@ namespace UndoLastAction
             if (TrackAreaDistrict) mask |= 256;
             if (TrackRoutes) mask |= 512;
             if (TrackSurfacesAndLots) mask |= 1024;
+            if (TrackRouteStyle) mask |= 2048;
+            if (TrackPoliciesAndNames) mask |= 4096;
             return mask;
         }
 
@@ -330,6 +340,8 @@ namespace UndoLastAction
                     return options.Enabled && (options.TrackUpgrade || options.TrackBuild);
                 case GlobalUndoActionKind.Route:
                     return options.Enabled && options.TrackRoutes;
+                case GlobalUndoActionKind.Metadata:
+                    return options.Enabled && (options.TrackRouteStyle || options.TrackPoliciesAndNames);
                 case GlobalUndoActionKind.Mixed:
                     return options.Enabled && options.AnyCategoryEnabled;
                 default:
@@ -442,12 +454,18 @@ namespace UndoLastAction
             bool hasAreaDistrict,
             bool hasRoute = false,
             bool hasSurfaceArea = false,
-            bool hasOnlyServiceUpgrade = false)
+            bool hasOnlyServiceUpgrade = false,
+            bool hasMetadata = false)
         {
             bool hasBuild = hasCreated || hasIncidentalNetAdjustment;
-            if (!hasBuild && !hasDeleted && !hasSemanticUpgradeOrReplace && !hasZone && !hasTerrain && !hasRelocate && !hasAreaDistrict && !hasSurfaceArea && !hasRoute)
+            if (!hasBuild && !hasDeleted && !hasSemanticUpgradeOrReplace && !hasZone && !hasTerrain && !hasRelocate && !hasAreaDistrict && !hasSurfaceArea && !hasRoute && !hasMetadata)
             {
                 return GlobalUndoActionKind.None;
+            }
+
+            if (hasMetadata && !hasBuild && !hasDeleted && !hasSemanticUpgradeOrReplace && !hasZone && !hasTerrain && !hasRelocate && !hasAreaDistrict && !hasSurfaceArea && !hasRoute)
+            {
+                return GlobalUndoActionKind.Metadata;
             }
 
             if (IsTerrainToolId(toolId) && hasTerrain && !hasBuild && !hasDeleted && !hasSemanticUpgradeOrReplace && !hasZone && !hasRelocate && !hasAreaDistrict && !hasSurfaceArea && !hasRoute)
@@ -569,9 +587,10 @@ namespace UndoLastAction
             bool hasInPlaceObjectsOrAreas,
             bool hasZone,
             bool hasTerrain,
-            bool hasRoutes = false)
+            bool hasRoutes = false,
+            bool hasMetadata = false)
         {
-            var phases = new List<GlobalUndoExecutionPhase>(8);
+            var phases = new List<GlobalUndoExecutionPhase>(9);
             if (hasCreated)
             {
                 phases.Add(GlobalUndoExecutionPhase.DeletingCreated);
@@ -602,6 +621,10 @@ namespace UndoLastAction
             if (hasZone || hasTerrain)
             {
                 phases.Add(GlobalUndoExecutionPhase.RestoringZoneAndTerrain);
+            }
+            if (hasMetadata)
+            {
+                phases.Add(GlobalUndoExecutionPhase.RestoringMetadata);
             }
             return phases;
         }
@@ -1132,6 +1155,7 @@ namespace UndoLastAction
                 case GlobalUndoActionKind.SurfaceArea: return "surface";
                 case GlobalUndoActionKind.ServiceUpgrade: return "service_upgrade";
                 case GlobalUndoActionKind.Route: return "route";
+                case GlobalUndoActionKind.Metadata: return "metadata";
                 case GlobalUndoActionKind.Mixed: return "mixed";
                 default: return "none";
             }
@@ -1356,6 +1380,21 @@ namespace UndoLastAction
         public static bool operator !=(TerrainTileKey left, TerrainTileKey right) => !left.Equals(right);
     }
 
+    public sealed class TerrainTileSubRect
+    {
+        public int LocalMinX;
+        public int LocalMinZ;
+        public int Width;
+        public int Height;
+        public ushort[] Pixels;
+
+        public bool IsFullTile =>
+            LocalMinX == 0 && LocalMinZ == 0 &&
+            Width == TerrainTileLogic.TileSize && Height == TerrainTileLogic.TileSize;
+
+        public long EstimatedBytes => (long)(Pixels != null ? Pixels.Length : 0) * sizeof(ushort);
+    }
+
     public struct TerrainCopyBatch
     {
         public int DstX;
@@ -1370,10 +1409,11 @@ namespace UndoLastAction
         public const int TileSize = 64;
         public const int PixelsPerTile = TileSize * TileSize;
         public const int BytesPerTile = PixelsPerTile * sizeof(ushort);
+        public const int FullTilePromoteThresholdPixels = (PixelsPerTile * 3) / 4; // >75% dirty -> full 64x64 tile
         public const long DefaultMemoryBudgetBytes = 32L * 1024L * 1024L;
         public const int SuperBlockTiles = 8; // 8 * 64 = 512px (512 KB max temp Texture2D)
 
-        public static bool ComputeDirtyTileRange(
+        public static bool ComputeDirtyPixelAndTileRange(
             float worldMinX,
             float worldMinZ,
             float worldMaxX,
@@ -1385,11 +1425,16 @@ namespace UndoLastAction
             int resX,
             int resZ,
             int padPixels,
+            out int px0,
+            out int px1,
+            out int pz0,
+            out int pz1,
             out int minTx,
             out int maxTx,
             out int minTz,
             out int maxTz)
         {
+            px0 = px1 = pz0 = pz1 = 0;
             minTx = maxTx = minTz = maxTz = 0;
             if (resX <= 0 || resZ <= 0 || scaleX <= 0f || scaleZ <= 0f)
             {
@@ -1409,10 +1454,10 @@ namespace UndoLastAction
             float hiZ = worldMinZ <= worldMaxZ ? worldMaxZ : worldMinZ;
 
             int pad = padPixels > 0 ? padPixels : 0;
-            int px0 = (int)Math.Floor((loX + offsetX) * scaleX) - pad;
-            int px1 = (int)Math.Ceiling((hiX + offsetX) * scaleX) + pad;
-            int pz0 = (int)Math.Floor((loZ + offsetZ) * scaleZ) - pad;
-            int pz1 = (int)Math.Ceiling((hiZ + offsetZ) * scaleZ) + pad;
+            px0 = (int)Math.Floor((loX + offsetX) * scaleX) - pad;
+            px1 = (int)Math.Ceiling((hiX + offsetX) * scaleX) + pad;
+            pz0 = (int)Math.Floor((loZ + offsetZ) * scaleZ) - pad;
+            pz1 = (int)Math.Ceiling((hiZ + offsetZ) * scaleZ) + pad;
 
             if (px1 < 0 || pz1 < 0 || px0 >= resX || pz0 >= resZ)
             {
@@ -1430,6 +1475,31 @@ namespace UndoLastAction
             maxTz = pz1 / TileSize;
             return minTx <= maxTx && minTz <= maxTz;
         }
+
+        public static bool ComputeDirtyTileRange(
+            float worldMinX,
+            float worldMinZ,
+            float worldMaxX,
+            float worldMaxZ,
+            float offsetX,
+            float offsetZ,
+            float scaleX,
+            float scaleZ,
+            int resX,
+            int resZ,
+            int padPixels,
+            out int minTx,
+            out int maxTx,
+            out int minTz,
+            out int maxTz)
+        {
+            return ComputeDirtyPixelAndTileRange(
+                worldMinX, worldMinZ, worldMaxX, worldMaxZ,
+                offsetX, offsetZ, scaleX, scaleZ,
+                resX, resZ, padPixels,
+                out _, out _, out _, out _,
+                out minTx, out maxTx, out minTz, out maxTz);
+        }
     }
 
     public sealed class TerrainPatchData
@@ -1443,10 +1513,12 @@ namespace UndoLastAction
         public float BoundsMaxZ { get; private set; }
         public bool Truncated { get; set; }
 
-        public readonly Dictionary<TerrainTileKey, ushort[]> Tiles = new Dictionary<TerrainTileKey, ushort[]>();
+        private long m_EstimatedBytes;
+
+        public readonly Dictionary<TerrainTileKey, TerrainTileSubRect> Tiles = new Dictionary<TerrainTileKey, TerrainTileSubRect>();
 
         public int TileCount => Tiles.Count;
-        public long EstimatedBytes => (long)Tiles.Count * TerrainTileLogic.BytesPerTile;
+        public long EstimatedBytes => m_EstimatedBytes;
 
         public TerrainPatchData(int resolutionX, int resolutionZ)
         {
@@ -1479,7 +1551,7 @@ namespace UndoLastAction
         }
 
         /// <summary>
-        /// First-Write-Wins tile recording so multi-frame strokes always preserve the pre-stroke height.
+        /// First-Write-Wins full-tile recording so multi-frame strokes always preserve the pre-stroke height.
         /// </summary>
         public bool TryRecordTile(TerrainTileKey key, ushort[] tileHeights)
         {
@@ -1491,7 +1563,16 @@ namespace UndoLastAction
             {
                 return false;
             }
-            Tiles[key] = tileHeights;
+            var sub = new TerrainTileSubRect
+            {
+                LocalMinX = 0,
+                LocalMinZ = 0,
+                Width = TerrainTileLogic.TileSize,
+                Height = TerrainTileLogic.TileSize,
+                Pixels = tileHeights,
+            };
+            Tiles[key] = sub;
+            m_EstimatedBytes += sub.EstimatedBytes;
             return true;
         }
 
@@ -1500,13 +1581,34 @@ namespace UndoLastAction
             Func<int, int, ushort> heightSampler,
             long maxPatchBytes = TerrainTileLogic.DefaultMemoryBudgetBytes)
         {
-            if (heightSampler == null || Tiles.ContainsKey(key))
+            int baseX = key.Tx * TerrainTileLogic.TileSize;
+            int baseZ = key.Tz * TerrainTileLogic.TileSize;
+            if (baseX < 0 || baseZ < 0 || baseX >= ResolutionX || baseZ >= ResolutionZ)
             {
                 return false;
             }
-            if (EstimatedBytes + TerrainTileLogic.BytesPerTile > maxPatchBytes)
+            int endX = Math.Min(ResolutionX, baseX + TerrainTileLogic.TileSize) - 1;
+            int endZ = Math.Min(ResolutionZ, baseZ + TerrainTileLogic.TileSize) - 1;
+            return TryCaptureSubRectFromSampler(key, baseX, endX, baseZ, endZ, heightSampler, maxPatchBytes);
+        }
+
+        /// <summary>
+        /// Captures only the dirty pixel sub-rectangle inside tile <paramref name="key"/> using strict
+        /// First-Write-Wins semantics. When a subsequent brush frame extends the dirty area of an
+        /// already captured tile, the sub-rectangle grows to the union while preserving every previously
+        /// captured pre-stroke pixel verbatim. Promotes to a full 64x64 tile once > 75% dirty.
+        /// </summary>
+        public bool TryCaptureSubRectFromSampler(
+            TerrainTileKey key,
+            int dirtyMinPx,
+            int dirtyMaxPx,
+            int dirtyMinPz,
+            int dirtyMaxPz,
+            Func<int, int, ushort> heightSampler,
+            long maxPatchBytes = TerrainTileLogic.DefaultMemoryBudgetBytes)
+        {
+            if (heightSampler == null)
             {
-                Truncated = true;
                 return false;
             }
 
@@ -1517,27 +1619,137 @@ namespace UndoLastAction
                 return false;
             }
 
-            var buf = new ushort[TerrainTileLogic.PixelsPerTile];
             int maxLocalX = Math.Min(TerrainTileLogic.TileSize, ResolutionX - baseX);
             int maxLocalZ = Math.Min(TerrainTileLogic.TileSize, ResolutionZ - baseZ);
-            for (int lz = 0; lz < maxLocalZ; lz++)
+            int tileEndX = baseX + maxLocalX - 1;
+            int tileEndZ = baseZ + maxLocalZ - 1;
+
+            int clampedMinX = Math.Max(baseX, dirtyMinPx);
+            int clampedMaxX = Math.Min(tileEndX, dirtyMaxPx);
+            int clampedMinZ = Math.Max(baseZ, dirtyMinPz);
+            int clampedMaxZ = Math.Min(tileEndZ, dirtyMaxPz);
+            if (clampedMinX > clampedMaxX || clampedMinZ > clampedMaxZ)
             {
-                int rowOffset = lz * TerrainTileLogic.TileSize;
-                int pz = baseZ + lz;
-                for (int lx = 0; lx < maxLocalX; lx++)
+                return false;
+            }
+
+            int reqMinX = clampedMinX - baseX;
+            int reqMaxX = clampedMaxX - baseX;
+            int reqMinZ = clampedMinZ - baseZ;
+            int reqMaxZ = clampedMaxZ - baseZ;
+
+            if (!Tiles.TryGetValue(key, out TerrainTileSubRect existing))
+            {
+                int w = reqMaxX - reqMinX + 1;
+                int h = reqMaxZ - reqMinZ + 1;
+                if (w * h > TerrainTileLogic.FullTilePromoteThresholdPixels)
                 {
-                    buf[rowOffset + lx] = heightSampler(baseX + lx, pz);
+                    reqMinX = 0;
+                    reqMinZ = 0;
+                    w = maxLocalX;
+                    h = maxLocalZ;
+                }
+
+                long newBytes = (long)w * h * sizeof(ushort);
+                if (m_EstimatedBytes + newBytes > maxPatchBytes)
+                {
+                    Truncated = true;
+                    return false;
+                }
+
+                var buf = new ushort[w * h];
+                for (int lz = 0; lz < h; lz++)
+                {
+                    int row = lz * w;
+                    int pz = baseZ + reqMinZ + lz;
+                    for (int lx = 0; lx < w; lx++)
+                    {
+                        buf[row + lx] = heightSampler(baseX + reqMinX + lx, pz);
+                    }
+                }
+
+                Tiles[key] = new TerrainTileSubRect
+                {
+                    LocalMinX = reqMinX,
+                    LocalMinZ = reqMinZ,
+                    Width = w,
+                    Height = h,
+                    Pixels = buf,
+                };
+                m_EstimatedBytes += newBytes;
+                return true;
+            }
+
+            int oldMinX = existing.LocalMinX;
+            int oldMinZ = existing.LocalMinZ;
+            int oldMaxX = oldMinX + existing.Width - 1;
+            int oldMaxZ = oldMinZ + existing.Height - 1;
+
+            int newMinX = Math.Min(oldMinX, reqMinX);
+            int newMinZ = Math.Min(oldMinZ, reqMinZ);
+            int newMaxX = Math.Max(oldMaxX, reqMaxX);
+            int newMaxZ = Math.Max(oldMaxZ, reqMaxZ);
+
+            if (newMinX == oldMinX && newMinZ == oldMinZ && newMaxX == oldMaxX && newMaxZ == oldMaxZ)
+            {
+                return false;
+            }
+
+            int newW = newMaxX - newMinX + 1;
+            int newH = newMaxZ - newMinZ + 1;
+            if (newW * newH > TerrainTileLogic.FullTilePromoteThresholdPixels)
+            {
+                newMinX = 0;
+                newMinZ = 0;
+                newW = maxLocalX;
+                newH = maxLocalZ;
+            }
+
+            long oldBytes = existing.EstimatedBytes;
+            long expandedBytes = (long)newW * newH * sizeof(ushort);
+            long deltaBytes = expandedBytes - oldBytes;
+            if (deltaBytes > 0 && m_EstimatedBytes + deltaBytes > maxPatchBytes)
+            {
+                Truncated = true;
+                return false;
+            }
+
+            var expanded = new ushort[newW * newH];
+            for (int lz = 0; lz < newH; lz++)
+            {
+                int localZ = newMinZ + lz;
+                int dstRow = lz * newW;
+                bool inOldZ = localZ >= oldMinZ && localZ <= oldMaxZ;
+                int oldRow = inOldZ ? (localZ - oldMinZ) * existing.Width : -1;
+                int pz = baseZ + localZ;
+
+                for (int lx = 0; lx < newW; lx++)
+                {
+                    int localX = newMinX + lx;
+                    if (inOldZ && localX >= oldMinX && localX <= oldMaxX)
+                    {
+                        expanded[dstRow + lx] = existing.Pixels[oldRow + (localX - oldMinX)];
+                    }
+                    else
+                    {
+                        expanded[dstRow + lx] = heightSampler(baseX + localX, pz);
+                    }
                 }
             }
 
-            Tiles[key] = buf;
+            existing.LocalMinX = newMinX;
+            existing.LocalMinZ = newMinZ;
+            existing.Width = newW;
+            existing.Height = newH;
+            existing.Pixels = expanded;
+            m_EstimatedBytes += deltaBytes;
             return true;
         }
 
         /// <summary>
-        /// Packs dirty tiles into bounded GPU copy batches (each at most 512x512 pixels = 512 KB).
-        /// For untouched interior pixels inside a batch rectangle, <paramref name="liveFallbackSampler"/>
-        /// supplies the current live heightmap pixel so untouched areas are never zeroed.
+        /// Packs dirty tile sub-rectangles into tight, bounded GPU copy batches (each at most 512x512 pixels).
+        /// Untouched gap pixels inside a batch rectangle are filled from <paramref name="liveFallbackSampler"/>
+        /// before blitting captured pre-stroke sub-rectangles so untouched areas are never zeroed.
         /// </summary>
         public List<TerrainCopyBatch> BuildCopyBatches(Func<int, int, ushort> liveFallbackSampler = null)
         {
@@ -1547,8 +1759,6 @@ namespace UndoLastAction
                 return batches;
             }
 
-            // Group dirty tiles by 8x8 tile super-blocks so even a diagonal stroke across the entire
-            // 4096x4096 map only allocates small bounded Texture2Ds instead of a full-map texture.
             var groups = new Dictionary<TerrainTileKey, List<TerrainTileKey>>();
             foreach (var kv in Tiles)
             {
@@ -1567,21 +1777,22 @@ namespace UndoLastAction
             foreach (var kv in groups)
             {
                 List<TerrainTileKey> groupTiles = kv.Value;
-                int minTx = int.MaxValue, maxTx = int.MinValue;
-                int minTz = int.MaxValue, maxTz = int.MinValue;
+                int dstX = int.MaxValue, dstY = int.MaxValue;
+                int endX = int.MinValue, endY = int.MinValue;
                 for (int i = 0; i < groupTiles.Count; i++)
                 {
                     TerrainTileKey tk = groupTiles[i];
-                    if (tk.Tx < minTx) minTx = tk.Tx;
-                    if (tk.Tx > maxTx) maxTx = tk.Tx;
-                    if (tk.Tz < minTz) minTz = tk.Tz;
-                    if (tk.Tz > maxTz) maxTz = tk.Tz;
+                    TerrainTileSubRect sub = Tiles[tk];
+                    int tMinX = tk.Tx * TerrainTileLogic.TileSize + sub.LocalMinX;
+                    int tMinZ = tk.Tz * TerrainTileLogic.TileSize + sub.LocalMinZ;
+                    int tEndX = Math.Min(ResolutionX, tMinX + sub.Width);
+                    int tEndZ = Math.Min(ResolutionZ, tMinZ + sub.Height);
+                    if (tMinX < dstX) dstX = tMinX;
+                    if (tMinZ < dstY) dstY = tMinZ;
+                    if (tEndX > endX) endX = tEndX;
+                    if (tEndZ > endY) endY = tEndZ;
                 }
 
-                int dstX = minTx * TerrainTileLogic.TileSize;
-                int dstY = minTz * TerrainTileLogic.TileSize;
-                int endX = Math.Min(ResolutionX, (maxTx + 1) * TerrainTileLogic.TileSize);
-                int endY = Math.Min(ResolutionZ, (maxTz + 1) * TerrainTileLogic.TileSize);
                 int width = endX - dstX;
                 int height = endY - dstY;
                 if (width <= 0 || height <= 0)
@@ -1590,35 +1801,37 @@ namespace UndoLastAction
                 }
 
                 var pixels = new ushort[width * height];
-                for (int tz = minTz; tz <= maxTz; tz++)
+                bool singleExactTile = groupTiles.Count == 1;
+                if (liveFallbackSampler != null && !singleExactTile)
                 {
-                    int tileBaseZ = tz * TerrainTileLogic.TileSize;
-                    int tileEndZ = Math.Min(endY, tileBaseZ + TerrainTileLogic.TileSize);
-                    for (int tx = minTx; tx <= maxTx; tx++)
+                    for (int pz = dstY; pz < endY; pz++)
                     {
-                        int tileBaseX = tx * TerrainTileLogic.TileSize;
-                        int tileEndX = Math.Min(endX, tileBaseX + TerrainTileLogic.TileSize);
-                        if (Tiles.TryGetValue(new TerrainTileKey(tx, tz), out ushort[] tileData))
+                        int dstRow = (pz - dstY) * width;
+                        for (int px = dstX; px < endX; px++)
                         {
-                            for (int pz = tileBaseZ; pz < tileEndZ; pz++)
-                            {
-                                int srcRow = (pz - tileBaseZ) * TerrainTileLogic.TileSize;
-                                int dstRow = (pz - dstY) * width + (tileBaseX - dstX);
-                                int copyLen = tileEndX - tileBaseX;
-                                Array.Copy(tileData, srcRow, pixels, dstRow, copyLen);
-                            }
+                            pixels[dstRow + (px - dstX)] = liveFallbackSampler(px, pz);
                         }
-                        else if (liveFallbackSampler != null)
-                        {
-                            for (int pz = tileBaseZ; pz < tileEndZ; pz++)
-                            {
-                                int dstRow = (pz - dstY) * width + (tileBaseX - dstX);
-                                for (int px = tileBaseX; px < tileEndX; px++)
-                                {
-                                    pixels[dstRow + (px - tileBaseX)] = liveFallbackSampler(px, pz);
-                                }
-                            }
-                        }
+                    }
+                }
+
+                for (int i = 0; i < groupTiles.Count; i++)
+                {
+                    TerrainTileKey tk = groupTiles[i];
+                    TerrainTileSubRect sub = Tiles[tk];
+                    if (sub.Pixels == null || sub.Width <= 0 || sub.Height <= 0) continue;
+
+                    int subBaseX = tk.Tx * TerrainTileLogic.TileSize + sub.LocalMinX;
+                    int subBaseZ = tk.Tz * TerrainTileLogic.TileSize + sub.LocalMinZ;
+                    int subEndX = Math.Min(endX, subBaseX + sub.Width);
+                    int subEndZ = Math.Min(endY, subBaseZ + sub.Height);
+                    int copyLen = subEndX - subBaseX;
+                    if (copyLen <= 0) continue;
+
+                    for (int pz = subBaseZ; pz < subEndZ; pz++)
+                    {
+                        int srcRow = (pz - subBaseZ) * sub.Width;
+                        int dstRow = (pz - dstY) * width + (subBaseX - dstX);
+                        Array.Copy(sub.Pixels, srcRow, pixels, dstRow, copyLen);
                     }
                 }
 

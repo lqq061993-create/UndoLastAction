@@ -28,7 +28,8 @@ namespace UndoLastAction
                 "Game.Areas.Lot", "Game.Areas.Extractor", "Game.Areas.Space",
                 "Game.Areas.Node", "Game.Policies.Policy",
                 "Game.Routes.Route", "Game.Routes.RouteWaypoint", "Game.Routes.Position",
-                "Game.Routes.Connected", "Game.Routes.Color",
+                "Game.Routes.Connected", "Game.Routes.Color", "Game.Routes.VehicleModel",
+                "Game.Routes.RouteModifier",
             },
             new[]
             {
@@ -50,7 +51,7 @@ namespace UndoLastAction
             },
             new[]
             {
-                "Game.UI.UISystemBase", "Game.Input.InputManager", "Game.Input.ProxyAction",
+                "Game.UI.UISystemBase", "Game.UI.NameSystem", "Game.Input.InputManager", "Game.Input.ProxyAction",
                 "Game.Prefabs.PrefabSystem",
                 "Game.Rendering.OverlayRenderSystem", "Game.Rendering.CameraUpdateSystem", "Game.CameraController",
                 "Colossal.Localization.LocalizationManager", "Colossal.UI.Binding.ValueBinding`1",

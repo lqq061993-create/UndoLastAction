@@ -89,10 +89,18 @@ namespace UndoLastAction
                     {
                         sampledInverse.ExpandWorldBounds(patch.BoundsMinX, patch.BoundsMinZ, patch.BoundsMaxX, patch.BoundsMaxZ);
                     }
-                    foreach (TerrainTileKey key in patch.Tiles.Keys)
+                    foreach (var kv in patch.Tiles)
                     {
-                        sampledInverse.TryCaptureTileFromSampler(
+                        TerrainTileKey key = kv.Key;
+                        TerrainTileSubRect sub = kv.Value;
+                        int baseX = key.Tx * TerrainTileLogic.TileSize;
+                        int baseZ = key.Tz * TerrainTileLogic.TileSize;
+                        sampledInverse.TryCaptureSubRectFromSampler(
                             key,
+                            baseX + sub.LocalMinX,
+                            baseX + sub.LocalMinX + sub.Width - 1,
+                            baseZ + sub.LocalMinZ,
+                            baseZ + sub.LocalMinZ + sub.Height - 1,
                             (px, pz) => liveHeights[pz * resX + px],
                             TerrainTileLogic.DefaultMemoryBudgetBytes);
                     }

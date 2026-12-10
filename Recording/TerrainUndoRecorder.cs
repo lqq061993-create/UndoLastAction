@@ -116,7 +116,7 @@ namespace UndoLastAction
                     return;
                 }
 
-                if (!TerrainTileLogic.ComputeDirtyTileRange(
+                if (!TerrainTileLogic.ComputeDirtyPixelAndTileRange(
                         combinedBounds.min.x,
                         combinedBounds.min.y,
                         combinedBounds.max.x,
@@ -128,6 +128,10 @@ namespace UndoLastAction
                         resX,
                         resZ,
                         TerrainDirtyPadPixels,
+                        out int px0,
+                        out int px1,
+                        out int pz0,
+                        out int pz1,
                         out int minTx,
                         out int maxTx,
                         out int minTz,
@@ -155,13 +159,12 @@ namespace UndoLastAction
                     for (int txIdx = minTx; txIdx <= maxTx; txIdx++)
                     {
                         var key = new TerrainTileKey(txIdx, tz);
-                        if (tx.TerrainPatch.Tiles.ContainsKey(key))
-                        {
-                            continue;
-                        }
-
-                        tx.TerrainPatch.TryCaptureTileFromSampler(
+                        tx.TerrainPatch.TryCaptureSubRectFromSampler(
                             key,
+                            px0,
+                            px1,
+                            pz0,
+                            pz1,
                             (px, pz) => liveHeights[pz * resX + px],
                             TerrainTileLogic.DefaultMemoryBudgetBytes);
                     }
