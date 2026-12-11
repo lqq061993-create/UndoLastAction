@@ -16,9 +16,12 @@
 - **进阶可选功能（默认关闭）**：可在设置中按需开启批量建筑空间并行加速、历史范围预览、线路颜色/车型/参数与行政区政策/自定义名称撤回。
 - **架构说明**：纯 ECS 实现，零 Harmony 注入；仅恢复几何与基础属性，不还原住户/经济等模拟态。
 
-**GitHub 仓库与详细说明**：https://github.com/lqq061993-create/UndoLastAction</LongDescription>
+**GitHub 仓库与详细说明**：https://github.com/lqq061993-create/UndoLastAction
+
+Paradox 论坛 [讨论与反馈](https://forum.paradoxplaza.com/forum/threads/undo-last-action-beta-0-1-feedback.1954926/)</LongDescription>
   <Thumbnail Value="Properties/Thumbnail.png" />
   <Tag Value="Code Mod" />
+  <ForumLink Value="https://forum.paradoxplaza.com/forum/threads/undo-last-action-beta-0-1-feedback.1954926/" />
   <ModVersion Value="0.1" />
   <GameVersion Value="1.7*" />
   <ChangeLog>v0.1 测试版首发：从批量删除模组拆分独立为纯 ECS 全局撤回子模组，新增 Redo 重做、搬迁/行政区/地表与产业区/交通线路/路口环岛撤回、历史定位与多步直达撤回、本地化资产名与顶部 Toast 提示。</ChangeLog>
