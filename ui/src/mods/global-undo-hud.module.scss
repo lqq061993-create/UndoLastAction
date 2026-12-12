@@ -234,8 +234,7 @@ $amber: #ffde93;
     .auroraStrip, .skyline, .buttonRay, .trackingStarIcon, .titleSparkle, .toastIcon { display: none; }
     .popoverCard, .floatingCard, .toastPill { @include frost.pane; }
     .popoverHeader, .popoverFooter {
-        @include frost.plain;
-        background-color: rgba(255,255,255,.40);
+        @include frost.ledge;
         padding: 8rem 12rem;
     }
     .popoverCloseBtn, .trackingTitleGroup, .themeChoice {
@@ -246,10 +245,11 @@ $amber: #ffde93;
     .headerMedallion, .emptyStarRing, .topBtn, .topBtnActive { @include frost.primary; }
     .headerMedallion { width: 26rem; height: 26rem; border-radius: 8rem; }
     .popoverTitleIcon { width: 18rem; height: 18rem; }
-    .popoverCountPill, .topBtnBadge, .topBtnBadgeBusy { @include frost.selected; }
+    .popoverCountPill { @include frost.selected; }
+    .topBtnBadge, .topBtnBadgeBusy { @include frost.selected; background-color: #bcdff1; }
     .popoverTitleText, .trackingLabel, .historyKindText { color: frost.$ink; }
     .historyMetaText, .historyRight, .emptySubText, .hotkeyHintFooter, .floatingSub { color: frost.$slate; }
-    .toastPrefix, .foldIndicator { color: frost.$blue; }
+    .toastPrefix, .foldIndicator { color: #073a5d; }
     .toastSkipTag { color: #854216; }
     .themePicker, .keycapPill { @include frost.neutral; }
     .themeSelected, .primaryUndoBtn { @include frost.primary; }
@@ -263,17 +263,18 @@ $amber: #ffde93;
     .primaryUndoBtnDisabled .actionBtnIcon { display: none; }
     .dangerBtn { @include frost.plain; color: #b02a41; background-color: #ffe7ec; }
     .historyRow, .historyRowTop {
-        @include frost.plain; background-color: rgba(255,255,255,.44); border-color: transparent;
-        &:hover { border-color: #8abdf1; background-color: #f3faff; }
+        @include frost.plain; background-color: rgba(235, 246, 250, .22);
+        border-color: rgba(247, 254, 255, .20);
+        &:hover { border-color: rgba(23, 100, 147, .45); background-color: rgba(229, 246, 255, .46); }
     }
     .historyRowTop { @include frost.selected; }
     .historyIndexTag, .historyIndexTagTop {
         @include frost.plain; color: frost.$slate; background-color: transparent;
     }
-    .historyIndexTagTop { color: frost.$blue; }
+    .historyIndexTagTop { color: #073a5d; }
     .historyJumpBtn, .historyFocusBtn {
         @include frost.plain;
-        background-color: #58738e; border-color: transparent;
+        background-color: rgba(27, 59, 78, .67); border-color: rgba(242, 253, 255, .28);
         &:hover { background-color: frost.$blue; }
     }
     .trackingSection { border-top-color: frost.$hairline; }
@@ -283,7 +284,7 @@ $amber: #ffde93;
         &:hover { border-color: frost.$blue; }
     }
     .chipDotOn { box-shadow: none; background-color: frost.$blue; }
-    .chipDotOff { background-color: #8c9cac; }
+    .chipDotOff { background-color: transparent; @include edge(#526f83); }
     .infoBanner, .batchProgressPill { @include frost.selected; }
     .warnBanner, .jumpConfirmRow { @include frost.warning; }
 }

@@ -36,10 +36,10 @@
 .frostProgress {
     &.undoProgressBox { @include frost.neutral; }
     .undoProgressLabel { color: frost.$ink; }
-    .undoProgressPct { color: frost.$blue; }
+    .undoProgressPct { color: #073a5d; }
     .undoSkippedNote { color: #854216; }
     .undoPauseBtn { @include frost.selected; }
     .undoStopBtn { color: #b02a41; background-color: #ffe7ec; }
-    .undoProgressTrack { background-color: #d5e1ec; }
+    .undoProgressTrack { background-color: rgba(40, 83, 118, .20); }
     .undoProgressFill, .undoProgressFillPlain { @include frost.plain; background-color: frost.$blue; }
 }
