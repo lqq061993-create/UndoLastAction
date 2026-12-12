@@ -7,6 +7,9 @@ import {
     clearGlobalUndoHistory,
     dismissUndoNotice,
     focusHistoryStep,
+    canFocusIssue$,
+    modConflict$,
+    focusRestoreIssue,
     GlobalUndoHistoryEntry,
     hoverHistoryStep,
     optUndoFx$,
@@ -244,6 +247,8 @@ export function GlobalUndoOverlay(): JSX.Element | null {
     const isPaused = undo.busy && !undo.inProgress;
     const isCleanSuccessNotice =
         undo.finishedNotice === "UndoSubmitted" || undo.finishedNotice === "RedoSubmitted";
+    const canFocusIssue = useValue(canFocusIssue$);
+    const modConflict = useValue(modConflict$);
     const useCompactToast = globalUndo.undoToastEnabled && !undo.verification;
     const [visibleToastSeq, setVisibleToastSeq] = React.useState<number>(0);
 
@@ -460,6 +465,11 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                         </div>
 
                         <div className={styles.popoverBody}>
+                            {modConflict && (
+                                <div className={styles.infoBanner} role="alert">
+                                    {t("UndoLastAction.ModConflict", "A duplicate or legacy mod is loaded. Keep one copy and disable the old bundled version.")}
+                                </div>
+                            )}
                             {globalUndo.yielding && (
                                 <div className={styles.warnBanner}>
                                     {t("UndoLastAction.GlobalUndoYieldingBanner", "Ctrl+Z yielded to {0}").replace(
@@ -495,6 +505,11 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                     <div className={styles.bannerTextCol}>
                                         <div className={styles.bannerMainText}>{translateUndoNoticeKey(undo.finishedNotice, t)}</div>
                                         <div className={styles.floatingSub}>{finishedSummary}</div>
+                                        {canFocusIssue && (
+                                            <Button variant="flat" focusKey={focusDisabledKey} className={styles.dismissSmallBtn} onSelect={focusRestoreIssue}>
+                                                {t("UndoLastAction.FocusIssue", "Locate first issue")}
+                                            </Button>
+                                        )}
                                     </div>
                                     <Button
                                         variant="flat"
@@ -902,6 +917,11 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                     <div className={styles.bannerTextCol}>
                                         <div className={styles.bannerMainText}>{translateUndoNoticeKey(undo.finishedNotice, t)}</div>
                                         <div className={styles.floatingSub}>{finishedSummary}</div>
+                                        {canFocusIssue && (
+                                            <Button variant="flat" focusKey={focusDisabledKey} className={styles.dismissSmallBtn} onSelect={focusRestoreIssue}>
+                                                {t("UndoLastAction.FocusIssue", "Locate first issue")}
+                                            </Button>
+                                        )}
                                     </div>
                                     <Button
                                         variant="flat"

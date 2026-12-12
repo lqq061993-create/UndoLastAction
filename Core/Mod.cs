@@ -11,7 +11,7 @@ namespace UndoLastAction
     {
         public const string ModName = "UndoLastAction";
         public const string DisplayName = "撤回上一步（测试版）";
-        public const string ModVersion = "0.1.2";
+        public const string ModVersion = "0.2.0";
         internal static Settings Settings { get; private set; }
         internal static bool RuntimeActive { get; private set; }
         internal static UndoReplaySystem Replay { get; set; }

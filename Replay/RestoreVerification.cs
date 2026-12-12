@@ -5,6 +5,7 @@ using Game.Prefabs;
 using Game.Routes;
 using Game.Tools;
 using Unity.Entities;
+using Unity.Mathematics;
 
 namespace UndoLastAction
 {
@@ -13,6 +14,7 @@ namespace UndoLastAction
     internal sealed partial class EntityRemapTable
     {
         private int m_Found, m_Unconfirmed, m_OmittedStops;
+        internal float3? IssuePosition { get; private set; }
         private string m_FirstIssue;
         private string m_Operation;
         internal bool NeedsReview => m_Unconfirmed > 0 || m_OmittedStops > 0;
@@ -24,11 +26,14 @@ namespace UndoLastAction
             m_Operation = operation;
             m_Found = m_Unconfirmed = m_OmittedStops = 0;
             m_FirstIssue = null;
+            IssuePosition = null;
         }
 
-        internal void OmitStop(Entity route, int ordinal)
+        internal void OmitStop(Entity route, int ordinal, float3? position = null)
         {
             m_OmittedStops++;
+            if (m_FirstIssue == null && position.HasValue && math.all(math.isfinite(position.Value)))
+                IssuePosition = position;
             m_FirstIssue ??= $"stop|{route.Index}|{ordinal}";
             if (m_OmittedStops <= 8) StatusLogger.Write($"[State: restore-skip, Operation: {m_Operation}, Route: {route}, Stop: {ordinal}]");
         }
@@ -106,6 +111,18 @@ namespace UndoLastAction
         {
             if (issue == null) { m_Found++; return; }
             m_Unconfirmed++;
+            if (m_FirstIssue == null)
+            {
+                float3 at = r.Position;
+                if (r.Course.HasValue)
+                {
+                    var curve = r.Course.Value;
+                    at = (curve.a + 3f * curve.b + 3f * curve.c + curve.d) * 0.125f;
+                }
+                else if (r.Waypoints != null && r.Stop > 0 && r.Stop <= r.Waypoints.Length)
+                    at = r.Waypoints[r.Stop - 1].Position;
+                if (math.all(math.isfinite(at))) IssuePosition = at;
+            }
             m_FirstIssue ??= $"{issue}|{r.Original.Index}|{r.Stop}";
             if (m_Unconfirmed <= 8)
                 StatusLogger.Write($"[State: restore-review, Operation: {m_Operation}, Original: {r.Original}, Reason: {issue}, Stop: {r.Stop}]");

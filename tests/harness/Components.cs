@@ -241,6 +241,7 @@ namespace Game.Prefabs
             Crosswalk = 256,
             MedianBreak = 512,
             TrafficLights = 1024,
+            RemoveTrafficLights = 32768,
             Elevated = 65536,
             Tunnel = 131072,
         }
@@ -259,6 +260,8 @@ namespace Game.Prefabs
             ParkingSpaces = 262144,
             ForbidLeftTurn = 16777216,
             ForbidRightTurn = 33554432,
+            AddCrosswalk = 67108864,
+            RemoveCrosswalk = 134217728,
         }
 
         public General m_General;

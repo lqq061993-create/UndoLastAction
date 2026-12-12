@@ -7,6 +7,8 @@ namespace UndoLastAction
     internal static class UndoBridgePublisher
     {
         internal const string Key = "City2.UndoBridge.v1";
+        internal const string FacilityKey = "City2.UndoBridge.Facilities.v1";
+        private static Func<World, string, IReadOnlyDictionary<Entity, Game.Net.Upgraded>, bool> s_Facilities;
         private static readonly object s_Sync = new object();
         private static Dictionary<string, Delegate> s_Table;
         private static BulkDeleteCaptureHost s_Host;
@@ -32,6 +34,8 @@ namespace UndoLastAction
                 };
                 s_Host = host;
                 AppDomain.CurrentDomain.SetData(Key, s_Table);
+                s_Facilities = host.RecordFacilities;
+                AppDomain.CurrentDomain.SetData(FacilityKey, s_Facilities);
             }
         }
 
@@ -42,6 +46,9 @@ namespace UndoLastAction
                 if (owner != null && !ReferenceEquals(s_Host, owner)) return;
                 if (ReferenceEquals(AppDomain.CurrentDomain.GetData(Key), s_Table))
                     AppDomain.CurrentDomain.SetData(Key, null);
+                if (ReferenceEquals(AppDomain.CurrentDomain.GetData(FacilityKey), s_Facilities))
+                    AppDomain.CurrentDomain.SetData(FacilityKey, null);
+                s_Facilities = null;
                 s_Host?.Dispose();
                 s_Host = null;
                 s_Table = null;

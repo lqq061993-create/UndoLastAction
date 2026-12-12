@@ -39,6 +39,14 @@ namespace UndoLastAction
         private bool IsCurrent(World world) => !m_Disposed && world != null && world.IsCreated &&
                                                ReferenceEquals(world, m_World) && world.SequenceNumber == m_Sequence;
 
+        internal bool RecordFacilities(World world, string group, IReadOnlyDictionary<Entity, Game.Net.Upgraded> edits)
+        {
+            if (!QueryStatus(world).canRecord || !m_History.RecordFacilities(world.EntityManager, group, edits))
+                return false;
+            m_LastSubmissionFrame = UnityEngine.Time.frameCount;
+            return true;
+        }
+
         internal bool BlocksReplay => m_Ticket != null || ExternalBusy();
         internal bool IsSubmitting => BlocksReplay || m_LastSubmissionFrame == UnityEngine.Time.frameCount;
 

@@ -34,7 +34,7 @@ namespace UndoLastAction
                 RouteWaypointSnapshot wp = source[i];
                 if (!math.all(math.isfinite(wp.Position)))
                 {
-                    remaps.OmitStop(routeId, i + 1);
+                    remaps?.OmitStop(routeId, i + 1, wp.Position);
                     continue;
                 }
 
@@ -48,7 +48,7 @@ namespace UndoLastAction
                         (!em.HasComponent<PrefabRef>(candidate) ||
                          em.GetComponentData<PrefabRef>(candidate).m_Prefab != wp.ConnectedPrefab)))
                     {
-                        remaps.OmitStop(routeId, i + 1);
+                        remaps?.OmitStop(routeId, i + 1, wp.Position);
                         continue;
                     }
                     conn = candidate;

@@ -45,12 +45,128 @@ internal static partial class HarnessProgram
         LostHost();
         EmptyCoverageAndHostReplacement();
         if (bridgeOnly) return Summary();
+#if FACILITIES
+        FacilityRoundTrip();
+        CheckConflictSignals();
         BridgeTrial("seventeen");
         foreach (string kind in new[] { "baseline", "interleaved", "redoGap", "jumpGap", "stopGap", "history", "stop", "pausedRedo" })
             HistoryTrial(kind);
         foreach (string mode in new[] { "switch", "definition", "unrelated", "late", "isolated", "route", "wrongRoute", "driveway", "foreignEdge", "wrongCurve" }) TempScope(mode);
         return Summary();
+#else
+        throw new InvalidOperationException("The full suite requires both 0.2.0 repositories. For older versions pass --bridge-only.");
+#endif
     }
+#if FACILITIES
+    private static void CheckConflictSignals()
+    {
+        string[] pair = { "BulkDelete", "UndoLastAction" };
+        Expect("two-independent-mods", !LoadedMods.Detect(pair) && !B.LoadedMods.Detect(pair), "pair allowed");
+        Expect("duplicate-load", LoadedMods.Detect(new[] { "UndoLastAction", "UndoLastAction" }) &&
+            B.LoadedMods.Detect(new[] { "BulkDelete", "bulkdelete" }), "case insensitive");
+        Expect("legacy-load", LoadedMods.Detect(new[] { "MarqueeDelete" }) &&
+            B.LoadedMods.Detect(new[] { "MarqueeDelete" }), "legacy assembly");
+    }
+
+    private static void FacilityRoundTrip()
+    {
+        var w = new World();
+        var em = w.EntityManager;
+        var history = new GlobalUndoManager();
+        var host = new BulkDeleteCaptureHost(w, history, () => true, () => false, () => false);
+        var standalone = new B.FacilityHistory();
+        Expect("facility-standalone", !standalone.Enabled && standalone.Unchanged, "manual recovery shown");
+        UndoBridgePublisher.Publish(host);
+        var ticket = new B.FacilityHistory();
+        try
+        {
+            var record = AppDomain.CurrentDomain.GetData("City2.UndoBridge.Facilities.v1")
+                as Func<World, string, IReadOnlyDictionary<Entity, Game.Net.Upgraded>, bool>;
+            Expect("facility-bridge", record != null, "independent extension, v1 table unchanged");
+            if (record == null) return;
+            var prefab = em.Make(73000);
+            var a = MakeStaticObject(em, 73001, prefab, float3.zero);
+            var b = MakeStaticObject(em, 73002, prefab, new float3(20, 0, 0));
+            var road = MakeStaticObject(em, 73003, prefab, float3.zero);
+            foreach (var node in new[] { a, b })
+            {
+                em.Set(node, new Game.Net.Node { m_Rotation = quaternion.identity });
+                em.Buffer(node, new Game.Net.ConnectedEdge { m_Edge = road });
+            }
+            em.Set(road, new Game.Net.Edge { m_Start = a, m_End = b });
+            var light = new Game.Net.Upgraded();
+            light.m_Flags.m_General = (Game.Prefabs.CompositionFlags.General)32768;
+            var walk = new Game.Net.Upgraded();
+            walk.m_Flags.m_Left = (Game.Prefabs.CompositionFlags.Side)134217728;
+            walk.m_Flags.m_Right = Game.Prefabs.CompositionFlags.Side.ParkingSpaces;
+            var before = walk;
+            before.m_Flags.m_Left = (Game.Prefabs.CompositionFlags.Side)67108864;
+            em.Set(road, before);
+            var batch = new Dictionary<Entity, Game.Net.Upgraded> { [a] = light };
+            Expect("foreign-world", !record(new World(), "junction", batch), "wrong world refused");
+            Expect("facility-host-change", !standalone.TryRecord(w, batch) && history.HistoryDepth == 0, "reconfirm");
+            var layout = B.FacilityLayout.Read(em, road);
+            var sideRoad = em.Make(73005);
+            em.Set(sideRoad, new Game.Net.Edge { m_Start = b, m_End = em.Make(73007) });
+            em.Set(sideRoad, new Game.Prefabs.PrefabRef { m_Prefab = prefab });
+            em.GetBuffer<Game.Net.ConnectedEdge>(b).Clear();
+            em.GetBuffer<Game.Net.ConnectedEdge>(b).Add(new Game.Net.ConnectedEdge { m_Edge = sideRoad });
+            Expect("facility-half-disconnected", B.FacilityLayout.Read(em, road) == null, "both endpoints must reference the edge");
+            em.GetBuffer<Game.Net.ConnectedEdge>(b).Clear();
+            em.GetBuffer<Game.Net.ConnectedEdge>(b).Add(new Game.Net.ConnectedEdge { m_Edge = road });
+            var invalid = new Dictionary<Entity, Game.Net.Upgraded> { [a] = light, [b] = walk };
+            Expect("facility-invalid-batch", !ticket.TryRecord(w, invalid) && history.HistoryDepth == 0,
+                "reject unrelated changes atomically");
+            RequireSetup(ticket.TryRecord(w, batch), "record light");
+            Expect("facility-duplicate", !ticket.TryRecord(w, batch) && history.HistoryDepth == 1, "reject duplicate target");
+            em.Set(a, light);
+            batch.Clear();
+            batch[road] = walk;
+            RequireSetup(ticket.TryRecord(w, batch), "record crossing");
+            em.Set(road, walk);
+            Expect("facility-group", history.HistoryDepth == 1 && history.PeekTopTransaction().InPlaceNetCount == 2,
+                "two batches in one operation");
+            var snap = new SnapshotReplay();
+            var barrier = new ToolOutputBarrier();
+            void Replay(bool redo)
+            {
+                barrier.ClearBuffer();
+                UnityEngine.Time.frameCount++;
+                RequireSetup(redo ? history.StartOrResumeRedo(UndoAssetMask.All, snap) :
+                    history.StartOrResumeUndo(UndoAssetMask.All, snap), "start facility replay");
+                history.TickReplay(em, barrier, null, null, null, null, snap, out _);
+                if (barrier.CurrentBuffer == null) return;
+                foreach (var cmd in barrier.CurrentBuffer.Commands)
+                {
+                    RequireSetup(cmd.Type == typeof(Game.Common.Updated) || cmd.Type == typeof(Game.Net.Upgraded), "only settings and refresh");
+                    if (cmd.Type != typeof(Game.Net.Upgraded)) continue;
+                    if (cmd.Kind == EntityCommandBuffer.Kind.RemoveComponent) em.RemoveComponent<Game.Net.Upgraded>(cmd.Entity);
+                    else em.Set(cmd.Entity, (Game.Net.Upgraded)cmd.Value);
+                }
+            }
+            Replay(false);
+            Expect("facility-undo", !em.HasComponent<Game.Net.Upgraded>(a) &&
+                em.GetComponentData<Game.Net.Upgraded>(road).m_Flags.Equals(before.m_Flags), "original override, opposite side intact");
+            Replay(true);
+            Expect("facility-redo", em.HasComponent<Game.Net.Upgraded>(a) &&
+                em.GetComponentData<Game.Net.Upgraded>(road).m_Flags.Equals(walk.m_Flags), "reapply both");
+            var replacement = em.Make(73006);
+            em.Set(road, new Game.Prefabs.PrefabRef { m_Prefab = replacement });
+            Expect("facility-replaced", !layout.Matches(B.FacilityLayout.Read(em, road)), "prefab changed");
+            em.Set(road, new Game.Prefabs.PrefabRef { m_Prefab = prefab });
+            var extra = em.Make(73004);
+            em.Set(extra, new Game.Net.Edge { m_Start = b, m_End = a });
+            em.GetBuffer<Game.Net.ConnectedEdge>(b).Add(new Game.Net.ConnectedEdge { m_Edge = extra });
+            Expect("facility-preflight-drift", !layout.Matches(B.FacilityLayout.Read(em, road)), "changed road adjacency");
+            Replay(false);
+            Expect("facility-topology-conflict", barrier.CurrentBuffer == null && em.HasComponent<Game.Net.Upgraded>(a),
+                "changed endpoint aborts the whole group");
+        }
+        finally { UndoBridgePublisher.Unpublish(host); }
+        Expect("facility-detach", !ticket.Unchanged && AppDomain.CurrentDomain.GetData("City2.UndoBridge.Facilities.v1") == null, "released");
+    }
+
+#endif
     private static int Summary()
     {
         Console.WriteLine($"SUMMARY | passed={passed} failed={failed} total={passed + failed}");

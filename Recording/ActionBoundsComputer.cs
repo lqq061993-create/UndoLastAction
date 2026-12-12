@@ -187,6 +187,11 @@ namespace UndoLastAction
                 }
             }
 
+            return ComputeBoundsFromPoints(points, tx);
+        }
+
+        private static ActionBounds ComputeBoundsFromPoints(List<float3> points, GlobalUndoTransaction tx)
+        {
             bool hasBounds = false;
             float3 min = new float3(float.MaxValue);
             float3 max = new float3(float.MinValue);
@@ -207,7 +212,7 @@ namespace UndoLastAction
                 }
             }
 
-            if (tx.TerrainPatch != null && tx.TerrainPatch.HasBounds)
+            if (tx?.TerrainPatch != null && tx.TerrainPatch.HasBounds)
             {
                 float y = hasBounds ? (min.y + max.y) * 0.5f : 0f;
                 float3 tMin = new float3(tx.TerrainPatch.BoundsMinX, y, tx.TerrainPatch.BoundsMinZ);

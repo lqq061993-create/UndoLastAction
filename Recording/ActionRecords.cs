@@ -175,6 +175,7 @@ namespace UndoLastAction
         public InPlaceNetRecord EntityState;
         public InPlaceNetRecord MovedNodeState;
         public Entity[] Neighbors;
+        public FacilityLayout Facility;
     }
 
     internal struct TempNetLineage
@@ -332,6 +333,7 @@ namespace UndoLastAction
     {
         public int StepId;
         public GlobalUndoActionKind Kind;
+        public string FacilityGroup;
         public string SourceToolId = string.Empty;
         public long CreatedUnixSeconds;
 

@@ -116,6 +116,13 @@ namespace UndoLastAction
                     return false;
                 }
 
+                if (expected.Facility != null && (IsHardProtected(em, entry.Key) ||
+                    !IsAlivePermanent(em, patch.Prefab) ||
+                    !expected.Facility.Matches(FacilityLayout.Read(em, entry.Key))))
+                {
+                    conflictReason = $"facility-layout:{entry.Key.Index}";
+                    return false;
+                }
                 if (checkFullState && !MatchesRoadState(em, entry.Key, expected.EntityState, allowPostDeleteNodeRotation))
                 {
                     conflictReason = $"entity-mutated:{entry.Key.Index}";
@@ -298,6 +305,30 @@ namespace UndoLastAction
                 if (!IsAlivePermanent(em, e) || !IsAlivePermanent(em, rec.Prefab))
                 {
                     skipped++;
+                    continue;
+                }
+
+                if (tx.InPlaceNetExpected.TryGetValue(e, out var expected) && expected.Facility != null)
+                {
+                    // A facility change owns only the upgrade flags. Never rewrite geometry or other components.
+                    if (inverseTx != null)
+                    {
+                        inverseTx.InPlaceNetPatches[e] = expected.EntityState;
+                        expected.EntityState = rec;
+                        inverseTx.InPlaceNetExpected[e] = expected;
+                        inverseTx.HasSemanticUpgradeOrReplace = true;
+                    }
+                    SyncOptionalComponent(em, ecb, e, rec.HasUpgraded, new Upgraded { m_Flags = rec.UpgradedFlags });
+                    toUpdate.Add(e);
+                    if (rec.IsNode) CollectAdjacentEdgesForUpdate(em, e, toUpdate);
+                    else
+                    {
+                        toUpdate.Add(rec.EdgeStart);
+                        toUpdate.Add(rec.EdgeEnd);
+                        CollectAdjacentEdgesForUpdate(em, rec.EdgeStart, toUpdate);
+                        CollectAdjacentEdgesForUpdate(em, rec.EdgeEnd, toUpdate);
+                    }
+                    restored++;
                     continue;
                 }
 

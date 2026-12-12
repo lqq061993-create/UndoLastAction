@@ -8,6 +8,11 @@ export const optUndoFx$ = bindValue<boolean>(GROUP, "optUndoFx", false);
 export const compatCanUndo$ = bindValue<boolean>(GROUP, "compatCanUndo", true);
 export const undoBusy$ = bindValue<boolean>(GROUP, "undoBusy", false);
 export const undoNotice$ = bindValue<string>(GROUP, "undoNotice", "");
+export const canFocusIssue$ = bindValue<boolean>(GROUP, "canFocusIssue", false);
+export const modConflict$ = bindValue<boolean>(GROUP, "modConflict", false);
+export function focusRestoreIssue(): void {
+    trigger(GROUP, "focusRestoreIssue");
+}
 export const restoreVerification$ = bindValue<string>(GROUP, "restoreVerification", "");
 export const undoFinishedNotice$ = bindValue<string>(GROUP, "undoFinishedNotice", "");
 export const canUndo$ = bindValue<boolean>(GROUP, "canUndo", false);

@@ -22,7 +22,7 @@ Paradox 论坛 [讨论与反馈](https://forum.paradoxplaza.com/forum/threads/un
   <Thumbnail Value="Properties/Thumbnail.png" />
   <Tag Value="Code Mod" />
   <ForumLink Value="https://forum.paradoxplaza.com/forum/threads/undo-last-action-beta-0-1-feedback.1954926/" />
-  <ModVersion Value="0.1.2" />
+  <ModVersion Value="0.2.0" />
   <GameVersion Value="1.7*" />
-  <ChangeLog>0.1.2 测试版。回放后核对建筑入口、道路端点和线路站点。附属道路须同时匹配建筑引用和创建请求。精简预检，记录联动操作编号。</ChangeLog>
+  <ChangeLog>0.2.0 测试版。联用批量拆除时支持红绿灯和人行横道撤回与重做。可定位首个恢复异常，检测重复加载并提示。</ChangeLog>
 </Publish>

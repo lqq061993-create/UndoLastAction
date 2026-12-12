@@ -8,10 +8,13 @@
     <NoWarn>CS0169;CS0414;CS0649</NoWarn>
     <UndoDir Condition="'$(UndoDir)' == ''">../..</UndoDir>
     <BulkDir Condition="'$(BulkDir)' == ''">../../../bulk-delete-city2-test/BulkDelete</BulkDir>
+    <Facilities Condition="Exists('$(BulkDir)/RoadFacilities/FacilityHistory.cs') And Exists('$(UndoDir)/Recording/FacilityRecorder.cs')">true</Facilities>
+    <DefineConstants Condition="'$(Facilities)' == 'true'">$(DefineConstants);FACILITIES</DefineConstants>
     <GameManagedDir Condition="'$(GameManagedDir)' == ''">$(CS2_PATH)/Cities2_Data/Managed</GameManagedDir>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Review.cs"/>
+    <Compile Include="$(BulkDir)/RoadFacilities/FacilityHistory.cs;$(BulkDir)/RoadFacilities/FacilityLayout.cs" Condition="'$(Facilities)' == 'true'"/>
     <Compile Include="$(UndoDir)/tests/harness/*.cs;$(UndoDir)/tests/SettingsApiShim.cs" />
     <Compile Include="$(UndoDir)/Core/Settings.cs;$(UndoDir)/Core/LegacySettingsMigrator.cs;$(UndoDir)/Core/Compatibility.cs" />
     <Compile Include="$(UndoDir)/Recording/*.cs;$(UndoDir)/Replay/*.cs;$(UndoDir)/Interop/*.cs;$(UndoDir)/Systems/UndoReplaySystem.cs;$(UndoDir)/Systems/UndoTempGuardSystem.cs;$(UndoDir)/Systems/UndoPreviewOverlaySystem.cs;$(UndoDir)/Systems/UndoMetadataWatchSystem.cs;$(UndoDir)/Systems/UndoUISystem.cs" />

@@ -77,7 +77,7 @@ namespace UndoLastAction
             (m_Refresh?.HasPending ?? false) || (m_Cleanup?.HasPending ?? false) || m_LastWriteFrame == UnityEngine.Time.frameCount;
         internal bool CanStart => !HasActiveBatchUndo && CanStartStep;
         private bool CanStartStep => CanUse && Compatibility.CanReplay && !YieldsToTool &&
-            !(m_BulkCapture?.BlocksReplay ?? false) && !History.Remaps.HasPending && !History.IsReplaying &&
+            !(m_BulkCapture?.IsSubmitting ?? false) && !History.Remaps.HasPending && !History.IsReplaying &&
             !m_TempCyclePendingApply;
         internal UndoAssetMask SelectedCategories => Mod.Settings?.BuildUndoMask() ?? UndoAssetMask.All;
 
@@ -232,11 +232,22 @@ namespace UndoLastAction
                 return false;
             }
 
+            return FocusPosition(bounds.FocusPoint);
+        }
+
+        internal bool FocusRestoreIssue()
+        {
+            var at = History.Remaps.IssuePosition;
+            return CanUse && at.HasValue && !History.HasActiveUndo && FocusPosition(at.Value);
+        }
+
+        private bool FocusPosition(Unity.Mathematics.float3 point)
+        {
             CameraUpdateSystem cameraSystem = World.GetExistingSystemManaged<CameraUpdateSystem>();
             if (cameraSystem == null) return false;
             if (cameraSystem.activeCameraController is CameraController gameplay && gameplay.controllerEnabled)
             {
-                gameplay.pivot = new Vector3(bounds.FocusPoint.x, bounds.FocusPoint.y, bounds.FocusPoint.z);
+                gameplay.pivot = new Vector3(point.x, point.y, point.z);
                 return true;
             }
             return false;

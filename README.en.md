@@ -4,20 +4,24 @@
 
 # Undo Last Action (Beta) · 撤回上一步（测试版）
 
-**Standalone Global Undo & Redo Mod for *Cities: Skylines II* · v0.1.2**<br>
+**Standalone Global Undo & Redo Mod for *Cities: Skylines II* · v0.2.0**<br>
 **Pure ECS Architecture · Zero Harmony Patching · Native Pipeline Replay**
 
 [Paradox Mods (ID: 171545)](https://mods.paradoxplaza.com/mods/171545/Windows) · [Forum Feedback](https://forum.paradoxplaza.com/forum/threads/undo-last-action-beta-0-1-feedback.1954926/) · [简体中文说明](README.md)
 
 </div>
 
-## 0.1.2 development source
+## 0.2.0 test build
 
-[Previous 0.1.1 test build](https://github.com/lqq061993-create/UndoLastAction/releases/tag/v0.1.1) · [Test checklist and roadmap in Chinese](NEXT.md)
+[Download 0.2.0 test build](https://github.com/lqq061993-create/UndoLastAction/releases/tag/v0.2.0) · [Test checklist and roadmap in Chinese](NEXT.md)
 
 The HUD distinguishes submitted commands from verified targets. It flags an unresolved entrance, road endpoint or route stop by object ID. A driveway without an owner needs both a building reference and a matching creation request. BulkDelete and this mod share an operation ID in the local logs.
 
-The 0.1.2 source has been tested offline. A game-assembly build and in-game tests are pending. The linked ZIP is for 0.1.1.
+- Use the focus button to locate the first unresolved object or route stop with a known position.
+- With BulkDelete 0.2.0, undo or redo a confirmed traffic light or crosswalk removal in one step. Changed road connections block replay.
+- The panel warns about duplicate loaded copies and the legacy MarqueeDelete assembly.
+
+Built against game **1.7.0f1** and tested offline. In-game validation is pending.
 
 Finish other tool previews before restoring buildings or transport lines. If a preview cannot be attributed to this restore, replay stops. Check the city and history before retrying. Earlier batches may already have taken effect. Use a copy of your save.
 
@@ -31,7 +35,7 @@ Finish other tool previews before restoring buildings or transport lines. If a p
 >
 > **2. AI-Assisted Creation & Beta Risk Notice**  
 > All C# code, React/Cohtml UI, automated tests, preview artwork, and documentation in this mod were created with **AI collaboration (Gemini / GPT)**.  
-> This is a **v0.1.2 development** snapshot — please **back up important saves** before testing. Static asset undo submits native rebuild requests and **does not restore simulation state** (households, jobs, economy, vehicles, or citizens). Always rely on save games for critical rollbacks.
+> This is a **v0.2.0 test build**. Please **back up important saves** before testing. Static asset undo submits native rebuild requests and **does not restore simulation state** (households, jobs, economy, vehicles, or citizens). Always rely on save games for critical rollbacks.
 
 ---
 

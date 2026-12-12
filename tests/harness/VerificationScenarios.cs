@@ -70,7 +70,28 @@ internal static partial class HarnessProgram
         table.Observe(em, query, frame + 4);
         Check(table.Verification == "0|1|0|0|stop|62000|3" && table.Resolve(em, old, prefab) == old,
             "first waypoint alone cannot certify a route with a missing stop");
+        Check(table.IssuePosition is float3 point && point.x == 20, "locate the missing third stop");
+        var world = new World();
+        var tools = world.GetOrCreateSystemManaged<Game.Tools.ToolSystem>();
+        tools.actionMode = Game.GameMode.Game;
+        var camera = new Game.CameraController { controllerEnabled = true };
+        world.GetOrCreateSystemManaged<Game.Rendering.CameraUpdateSystem>().activeCameraController = camera;
+        var replay = world.GetOrCreateSystemManaged<UndoReplaySystem>();
+        bool oldActive = Mod.RuntimeActive;
+        Mod.RuntimeActive = true;
+        replay.CreateForTest();
+        try
+        {
+            replay.History.Remaps.OmitStop(old, 3, pos * 2);
+            Check(replay.FocusRestoreIssue() && camera.pivot.x == 20, "jump to the omitted stop position");
+            camera.controllerEnabled = false;
+            Check(!replay.FocusRestoreIssue(), "disabled camera is left alone");
+            replay.Reset();
+            Check(!replay.History.Remaps.IssuePosition.HasValue, "world reset clears old issue location");
+        }
+        finally { replay.DestroyForTest(); Mod.RuntimeActive = oldActive; }
         table.BeginVerification("modify");
+        Check(table.IssuePosition == null, "do not retain coordinates from the last operation");
         table.ExpectRoute(route, prefab, target, inPlace: true);
         em.RemoveComponent<Game.Routes.Connected>(em.GetBuffer<Game.Routes.RouteWaypoint>(route)[1].m_Waypoint);
         table.Observe(em, query, frame + 4);

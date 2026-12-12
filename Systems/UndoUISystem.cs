@@ -14,6 +14,8 @@ namespace UndoLastAction
         private ValueBinding<bool> m_UndoBusyBinding;
         private ValueBinding<string> m_UndoNoticeBinding;
         private ValueBinding<string> m_UndoFinishedNoticeBinding;
+        private ValueBinding<bool> m_CanFocusIssue;
+        private ValueBinding<bool> m_ModConflict;
         private ValueBinding<string> m_RestoreVerification;
         private ValueBinding<bool> m_CanUndoBinding;
         private ValueBinding<bool> m_UndoInProgressBinding;
@@ -88,6 +90,9 @@ namespace UndoLastAction
             AddBinding(m_CompatCanUndoBinding = new ValueBinding<bool>(Group, "compatCanUndo", false));
             AddBinding(m_UndoBusyBinding = new ValueBinding<bool>(Group, "undoBusy", false));
             AddBinding(m_UndoNoticeBinding = new ValueBinding<string>(Group, "undoNotice", ""));
+            AddBinding(m_ModConflict = new ValueBinding<bool>(Group, "modConflict", false));
+            AddBinding(m_CanFocusIssue = new ValueBinding<bool>(Group, "canFocusIssue", false));
+            AddBinding(new TriggerBinding(Group, "focusRestoreIssue", () => Mod.Replay?.FocusRestoreIssue()));
             AddBinding(m_RestoreVerification = new ValueBinding<string>(Group, "restoreVerification", ""));
             AddBinding(m_UndoFinishedNoticeBinding = new ValueBinding<string>(Group, "undoFinishedNotice", ""));
             AddBinding(m_CanUndoBinding = new ValueBinding<bool>(Group, "canUndo", false));
@@ -210,6 +215,8 @@ namespace UndoLastAction
                 else if (replay.History.Remaps.NeedsReview) undoFinishedNotice = "RestoreReview";
             }
             m_RestoreVerification.Update(verification);
+            m_ModConflict.Update(canUse && LoadedMods.HasConflict);
+            m_CanFocusIssue.Update(verification.Length > 0 && replay.History.Remaps.IssuePosition.HasValue);
             int undoNotCaptured = undoUi.NotCapturedCount;
             int undoHistoryDepth = undoUi.HistoryDepth;
             bool undoZeroMatch = undoUi.ZeroMatch;
