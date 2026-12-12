@@ -518,7 +518,7 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                         <div className={styles.floatingSub}>{finishedSummary}</div>
                                         {canFocusIssue && (
                                             <Button variant="flat" focusKey={focusDisabledKey} className={styles.dismissSmallBtn} onSelect={focusRestoreIssue}>
-                                                {t("UndoLastAction.FocusIssue", "Locate first issue")}
+                                                {t("UndoLastAction.FocusIssue", "Locate first unconfirmed target")}
                                             </Button>
                                         )}
                                     </div>
@@ -948,7 +948,7 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                         <div className={styles.floatingSub}>{finishedSummary}</div>
                                         {canFocusIssue && (
                                             <Button variant="flat" focusKey={focusDisabledKey} className={styles.dismissSmallBtn} onSelect={focusRestoreIssue}>
-                                                {t("UndoLastAction.FocusIssue", "Locate first issue")}
+                                                {t("UndoLastAction.FocusIssue", "Locate first unconfirmed target")}
                                             </Button>
                                         )}
                                     </div>

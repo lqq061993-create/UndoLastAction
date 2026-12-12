@@ -4,24 +4,24 @@
 
 # Undo Last Action (Beta) · 撤回上一步（测试版）
 
-**Standalone Global Undo & Redo Mod for *Cities: Skylines II* · v0.2.0**<br>
+**Standalone Global Undo & Redo Mod for *Cities: Skylines II* · v0.2.1**<br>
 **Pure ECS Architecture · Zero Harmony Patching · Native Pipeline Replay**
 
 [Paradox Mods (ID: 171545)](https://mods.paradoxplaza.com/mods/171545/Windows) · [Forum Feedback](https://forum.paradoxplaza.com/forum/threads/undo-last-action-beta-0-1-feedback.1954926/) · [简体中文说明](README.md)
 
 </div>
 
-## 0.2.0 test build
+## 0.2.1 source update
 
-[Download 0.2.0 test build](https://github.com/lqq061993-create/UndoLastAction/releases/tag/v0.2.0) · [Test checklist and roadmap in Chinese](NEXT.md)
+[Previous 0.2.0 test build (excludes this fix)](https://github.com/lqq061993-create/UndoLastAction/releases/tag/v0.2.0) · [Test checklist and roadmap in Chinese](NEXT.md)
 
-The HUD distinguishes submitted commands from verified targets. It flags an unresolved entrance, road endpoint or route stop by object ID. A driveway without an owner needs both a building reference and a matching creation request. BulkDelete and this mod share an operation ID in the local logs.
+**Restore checks and location are off by default.** Enable this option under Settings → Undo Last Action → General → Undo history. It takes effect on the next undo or redo. Undo, redo, history focus and ordinary submission notices remain available when checks are off.
 
-- Use the focus button to locate the first unresolved object or route stop with a known position.
+- A late building can match for up to eight frames. Road access can settle through frame twelve. Unconfirmed targets no longer stop multi-step undo. With checks enabled, you can manually focus on the first unconfirmed target if its position is available.
 - With BulkDelete 0.2.0, undo or redo a confirmed traffic light or crosswalk removal in one step. Changed road connections block replay.
 - The panel warns about duplicate loaded copies and the legacy MarqueeDelete assembly.
 
-Built against game **1.7.0f1** and tested offline. In-game validation is pending.
+The offline simulations and UI build passed. A build against the game assemblies and in-game verification are pending.
 
 Finish other tool previews before restoring buildings or transport lines. If a preview cannot be attributed to this restore, replay stops. Check the city and history before retrying. Earlier batches may already have taken effect. Use a copy of your save.
 
@@ -35,7 +35,7 @@ Finish other tool previews before restoring buildings or transport lines. If a p
 >
 > **2. AI-Assisted Creation & Beta Risk Notice**  
 > All C# code, React/Cohtml UI, automated tests, preview artwork, and documentation in this mod were created with **AI collaboration (Gemini / GPT)**.  
-> This is a **v0.2.0 test build**. Please **back up important saves** before testing. Static asset undo submits native rebuild requests and **does not restore simulation state** (households, jobs, economy, vehicles, or citizens). Always rely on save games for critical rollbacks.
+> This is a **v0.2.1 development version**. Please **back up important saves** before testing. Static asset undo submits native rebuild requests and **does not restore simulation state** (households, jobs, economy, vehicles, or citizens). Always rely on save games for critical rollbacks.
 
 ---
 

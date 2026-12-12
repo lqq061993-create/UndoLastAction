@@ -15,6 +15,10 @@ namespace UndoLastAction
     internal sealed partial class EntityRemapTable
     {
         private const int ObservationFrames = 4;
+        // A Temp building still needs ApplyTool and permanent creation. Give late roots
+        // extra time, but keep the usual four-frame path for an already identified root.
+        private const int BuildingCreationFrames = 8;
+        private const int EntranceFrames = 12;
 
         private sealed class Request
         {
@@ -31,7 +35,7 @@ namespace UndoLastAction
             internal Entity Candidate;
             internal bool Ambiguous;
             internal Entity Owner, Attached, Road, RoadPrefab;
-            internal bool Building, InPlace;
+            internal bool Building, InPlace, LateBuilding;
             internal RouteWaypointSnapshot[] Waypoints;
             internal int Stop;
         }
@@ -104,7 +108,8 @@ namespace UndoLastAction
                         ? (request.IsRoute || !hasSeed || request.Seed == seed)
                         : (hasSeed && request.Seed == seed);
                     if (request.InPlace || request.Prefab != prefab || !seedMatch || request.Original == entity ||
-                        frame < request.SubmittedFrame || frame > request.SubmittedFrame + ObservationFrames ||
+                        frame < request.SubmittedFrame ||
+                        frame > request.SubmittedFrame + (request.Building ? BuildingCreationFrames : ObservationFrames) ||
                         !MatchesGeometry(manager, entity, request)) continue;
                     if (match != null)
                     {
@@ -113,6 +118,8 @@ namespace UndoLastAction
                     }
                     match = request;
                     if (request.Candidate != Entity.Null && request.Candidate != entity) request.Ambiguous = true;
+                    if (request.Building && request.Candidate == Entity.Null &&
+                        frame > request.SubmittedFrame + ObservationFrames) request.LateBuilding = true;
                     request.Candidate = entity;
                 }
             }
@@ -121,9 +128,14 @@ namespace UndoLastAction
             {
                 Request request = m_Pending[i];
                 if (frame < request.SubmittedFrame + ObservationFrames) continue;
+                // Keep observing a late match through the extended window in case a
+                // second, equally plausible root appears. Never guess a redo target.
+                if (request.Building && (request.Candidate == Entity.Null || request.LateBuilding) &&
+                    frame < request.SubmittedFrame + BuildingCreationFrames) continue;
+                // Redo relies on these checks even when reporting is disabled.
                 string issue = CheckTarget(manager, request);
                 // A building and its road may settle on different frames or in reverse order.
-                if (issue == "entrance" && frame < request.SubmittedFrame + 12) continue;
+                if (issue == "entrance" && frame < request.SubmittedFrame + EntranceFrames) continue;
                 Report(request, issue);
                 if (issue == null && !request.InPlace)
                 {

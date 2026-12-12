@@ -110,12 +110,13 @@ namespace UndoLastAction
             m_ToastSkipReason = string.Empty;
         }
 
+        internal bool HasSubmissionNotice => m_FinishedNotice == "UndoSubmitted" ||
+            m_FinishedNotice == "UndoSubmittedPartial" || m_FinishedNotice == "RedoSubmitted" ||
+            m_FinishedNotice == "RedoSubmittedPartial";
+
         public void ClearNonAlertFinishedNotice()
         {
-            if (m_FinishedNotice == "UndoSubmitted" ||
-                m_FinishedNotice == "UndoSubmittedPartial" ||
-                m_FinishedNotice == "RedoSubmitted" ||
-                m_FinishedNotice == "RedoSubmittedPartial")
+            if (HasSubmissionNotice)
             {
                 ClearFinishedNotice();
             }
@@ -124,6 +125,7 @@ namespace UndoLastAction
         public bool DismissFinishedNotice(SnapshotReplay deletionUndo)
         {
             bool changed = !string.IsNullOrEmpty(m_FinishedNotice) || m_CaptureFailedCount > 0;
+            if (HasSubmissionNotice) m_EntityRemaps.BeginVerification(null);
             ClearFinishedNotice();
             m_CaptureFailedCount = 0;
             if (string.Equals(m_Notice, "UndoNothingCaptured", StringComparison.Ordinal))
@@ -766,10 +768,11 @@ namespace UndoLastAction
         internal void AbortTempApply(SnapshotReplay deletionUndo, int frame)
         {
             if (m_ActiveTx == null) return;
+            // Nothing in this isolated Temp wave was applied. Don't look for its entities later.
+            m_EntityRemaps.CancelFrame(frame);
             // Only a single, isolated request is safe to retry. Earlier batches may already be permanent.
             if (m_ActivePhaseIndex == 0 && m_ActiveTotalWork == 1)
             {
-                m_EntityRemaps.CancelFrame(frame);
                 if (m_ActiveUsingDeletionUndo) deletionUndo.ClearHistory();
                 if (m_ActiveIsRedo) m_RedoStack.Push(m_ActiveTx);
                 else m_History.Push(m_ActiveTx);

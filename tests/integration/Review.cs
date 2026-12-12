@@ -49,9 +49,9 @@ internal static partial class HarnessProgram
         FacilityRoundTrip();
         CheckConflictSignals();
         BridgeTrial("seventeen");
-        foreach (string kind in new[] { "baseline", "interleaved", "redoGap", "jumpGap", "stopGap", "history", "stop", "pausedRedo" })
+        foreach (string kind in new[] { "baseline", "interleaved", "reviewGap", "redoGap", "jumpGap", "stopGap", "history", "stop", "pausedRedo" })
             HistoryTrial(kind);
-        foreach (string mode in new[] { "switch", "definition", "unrelated", "late", "isolated", "route", "wrongRoute", "driveway", "foreignEdge", "wrongCurve" }) TempScope(mode);
+        foreach (string mode in new[] { "switch", "definition", "unrelated", "late", "isolated", "diagnostic", "lateRoot", "route", "wrongRoute", "driveway", "foreignEdge", "wrongCurve" }) TempScope(mode);
         return Summary();
 #else
         throw new InvalidOperationException("The full suite requires both 0.2.0 repositories. For older versions pass --bridge-only.");
@@ -325,6 +325,7 @@ internal static partial class HarnessProgram
         }
         finally { client.Detach(); UndoBridgePublisher.Unpublish(host); }
     }
+#if FACILITIES
     private static UndoReplaySystem NewReplay(World w)
     {
         var tools = w.GetOrCreateSystemManaged<ToolSystem>();
@@ -382,6 +383,7 @@ internal static partial class HarnessProgram
                     $"depthBefore={n} depthAfter={sys.History.HistoryDepth} redo={sys.History.RedoHistoryDepth} objects={props.Count(em.Exists)}");
                 return;
             }
+            Mod.Settings.EnableRestoreDiagnostics = kind == "reviewGap";
             RequireSetup(sys.RequestUndoToStep(ids[2]), "start jump");
             bool injected = false, accepted = false;
             for (int frame = 0; frame < 100 && (sys.HasActiveBatchUndo || sys.History.HasActiveUndo); frame++)
@@ -401,7 +403,12 @@ internal static partial class HarnessProgram
                         ui.DestroyForTest();
                     }
                     injected = true;
-                    if (kind == "stopGap") sys.Stop();
+                    if (kind == "reviewGap")
+                    {
+                        sys.History.Remaps.OmitStop(props[4], 1, float3.zero);
+                        RequireSetup(sys.History.Remaps.NeedsReview, "diagnostic between steps");
+                    }
+                    else if (kind == "stopGap") sys.Stop();
                     else if (kind == "redoGap") accepted = sys.RequestRedo();
                     else if (kind == "jumpGap") accepted = sys.RequestUndoToStep(ids[0]);
                     else accepted = sys.RequestUndo();
@@ -442,11 +449,30 @@ internal static partial class HarnessProgram
             var prefab = MakeObjectPrefab(em, 52000);
             var b = MakeStaticObject(em, 52001, prefab, new float3(10, 0, 5), true);
             em.Buffer(b, new Game.Net.SubNet());
-            sys.History.PushBulkDelete(sys.Snapshots.CaptureDetachedSnapshot(em, Cascade.Plan(em, new[] { b })));
-            em.DestroyEntity(b);
+            var tools = w.GetOrCreateSystemManaged<ToolSystem>();
+            bool single = mode == "isolated" || mode == "diagnostic" || mode == "lateRoot";
+            if (single)
+            {
+                tools.activeTool.toolID = "Bulldoze Tool";
+                em.Set(b, new Game.Common.PseudoRandomSeed { m_Seed = 888 });
+                CreateGlobalUndoQueries(em, out var tempQ, out var zoneQ, out _, out var createdQ);
+                var deletion = em.Make(52020);
+                em.Set(deletion, new Temp { m_Original = b, m_Flags = TempFlags.Delete });
+                sys.History.OnPreApply(em, tools, sys.Snapshots, tempQ, zoneQ);
+                em.DestroyEntity(deletion);
+                em.DestroyEntity(b);
+                sys.History.OnPostApply(em, createdQ);
+                sys.History.FlushOpenStroke();
+            }
+            else
+            {
+                sys.History.PushBulkDelete(sys.Snapshots.CaptureDetachedSnapshot(em, Cascade.Plan(em, new[] { b })));
+                em.DestroyEntity(b);
+            }
             var foreignDef = em.Make(52002);
             if (mode == "definition") em.AddComponentData(foreignDef, new CreationDefinition { m_Flags = CreationFlags.Delete });
             UnityEngine.Time.frameCount += 10;
+            Mod.Settings.EnableRestoreDiagnostics = mode == "diagnostic" || mode == "switch";
             RequireSetup(sys.RequestUndo(), "start building");
             sys.UpdateForTest();
             RequireSetup(sys.IsTempGuardActiveForFrame(UnityEngine.Time.frameCount), "temp frame");
@@ -499,11 +525,10 @@ internal static partial class HarnessProgram
             if (mode == "unrelated") em.AddComponentData(unrelated, new Temp { m_Cost = 987, m_Value = 654, m_Flags = TempFlags.Modify });
             em.AddComponentData(unrelated, new Warning());
             em.AddComponentData(unrelated, new Error());
-            var tools = w.GetOrCreateSystemManaged<ToolSystem>();
             if (mode == "switch") tools.activeTool = new ToolBaseSystem { toolID = "Net Tool" };
             UnityEngine.Time.frameCount++;
             sys.UpdateForTest();
-            bool ok = mode == "isolated" || mode == "route" || mode == "driveway";
+            bool ok = single || mode == "route" || mode == "driveway";
             bool untouched = mode != "unrelated" || (em.GetComponentData<Temp>(unrelated).m_Cost == 987 &&
                 em.GetComponentData<Temp>(unrelated).m_Value == 654);
             bool warning = em.HasComponent<Warning>(unrelated), error = em.HasComponent<Error>(unrelated);
@@ -513,8 +538,63 @@ internal static partial class HarnessProgram
                 (ok || (!sys.History.HasActiveUndo && sys.History.RedoHistoryDepth == 0 &&
                     sys.History.HistoryDepth == 1 && state.FinishedNotice == "UndoTempConflict")),
                 $"definition={em.Exists(foreignDef)} untouched={untouched} warning={warning} error={error} mode={tools.applyMode} history={sys.History.HistoryDepth} notice={state.FinishedNotice}");
+            if (single)
+            {
+                // Exercise both a missing Created event and a late permanent building.
+                Entity rebuilt = Entity.Null;
+                var query = em.CreateEntityQuery(ComponentType.ReadOnly<Game.Common.Created>());
+                em.DestroyEntity(own);
+                // Simulate the game consuming the one-frame Apply pulse.
+                typeof(ToolBaseSystem).GetProperty("applyMode").SetValue(tools.activeTool, ApplyMode.None);
+                var camera = new Game.CameraController { controllerEnabled = true };
+                w.GetOrCreateSystemManaged<Game.Rendering.CameraUpdateSystem>().activeCameraController = camera;
+                var ui = w.GetOrCreateSystemManaged<UndoUISystem>();
+                ui.CreateForTest();
+                for (int i = 0; i < 15; i++)
+                {
+                    UnityEngine.Time.frameCount++;
+                    barrier.ClearBuffer();
+                    sys.UpdateForTest();
+                    if (mode == "lateRoot" && i == 4) // frame six after submission
+                    {
+                        rebuilt = MakeStaticObject(em, 52021, prefab, new float3(10, 0, 5), true);
+                        em.Set(rebuilt, new Game.Common.PseudoRandomSeed { m_Seed = 888 });
+                        em.Set(rebuilt, new Game.Common.Created());
+                    }
+                    sys.History.Remaps.Observe(em, query, UnityEngine.Time.frameCount);
+                    if (rebuilt != Entity.Null && i == 4) em.RemoveComponent<Game.Common.Created>(rebuilt);
+                }
+                ui.UpdateForTest();
+                bool enabled = mode == "diagnostic";
+                var notice = ui.Value<string>("undoFinishedNotice");
+                Expect("single-" + mode, notice == (enabled ? "RestoreReview" : "UndoSubmitted") &&
+                    !sys.History.HasActiveUndo && !sys.History.Remaps.HasPending &&
+                    ui.Value<bool>("canFocusIssue") == enabled &&
+                    (ui.Value<string>("restoreVerification").Length > 0) == enabled &&
+                    sys.FocusRestoreIssue() == enabled && camera.pivot.x == (enabled ? 10 : 0), $"notice={notice}");
+                if (mode == "lateRoot")
+                {
+                    RequireSetup(sys.RequestRedo(), "redo restored building");
+                    ReplayGlobalUndoToCompletion(em, sys.History, sys.Snapshots, new Game.Simulation.TerrainSystem());
+                    Expect("late-root-redo", em.HasComponent<Game.Common.Deleted>(rebuilt) && sys.History.HistoryDepth == 1,
+                        "redo targets the late building and retains its undo snapshot");
+                }
+                if (enabled)
+                {
+                    camera.controllerEnabled = false;
+                    Expect("camera-disabled", !sys.FocusRestoreIssue(), "disabled camera is left alone");
+                    camera.controllerEnabled = true;
+                    Mod.Settings.EnableRestoreDiagnostics = false;
+                    ui.UpdateForTest();
+                    Expect("hide-existing-review", !ui.Value<bool>("canFocusIssue") &&
+                        ui.Value<string>("undoFinishedNotice") == "UndoSubmitted" &&
+                        ui.Value<string>("restoreVerification") == "" && !sys.FocusRestoreIssue(), "live toggle");
+                }
+                ui.DestroyForTest();
+            }
             if (mode == "switch")
             {
+                Expect("no-conflict-focus", !sys.History.Remaps.HasPending && !sys.FocusRestoreIssue(), "preview rejected");
                 em.DestroyEntity(own);
                 barrier.ClearBuffer();
                 UnityEngine.Time.frameCount += 2;
@@ -527,4 +607,5 @@ internal static partial class HarnessProgram
         }
         finally { sys.DestroyForTest(); }
     }
+#endif
 }

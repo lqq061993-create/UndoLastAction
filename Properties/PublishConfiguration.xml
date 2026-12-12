@@ -22,7 +22,7 @@ Paradox 论坛 [讨论与反馈](https://forum.paradoxplaza.com/forum/threads/un
   <Thumbnail Value="Properties/Thumbnail.png" />
   <Tag Value="Code Mod" />
   <ForumLink Value="https://forum.paradoxplaza.com/forum/threads/undo-last-action-beta-0-1-feedback.1954926/" />
-  <ModVersion Value="0.2.0" />
+  <ModVersion Value="0.2.1" />
   <GameVersion Value="1.7*" />
-  <ChangeLog>0.2.0 测试版。联用批量拆除时支持红绿灯和人行横道撤回与重做。可定位首个恢复异常，检测重复加载并提示。</ChangeLog>
+  <ChangeLog>0.2.1 测试版。恢复核对与异常定位默认关闭，可在常规设置中开启。延长建筑匹配时间，待核对项不再中断连续撤回。</ChangeLog>
 </Publish>

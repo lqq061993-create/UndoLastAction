@@ -238,7 +238,8 @@ namespace UndoLastAction
         internal bool FocusRestoreIssue()
         {
             var at = History.Remaps.IssuePosition;
-            return CanUse && at.HasValue && !History.HasActiveUndo && FocusPosition(at.Value);
+            return CanUse && History.HasSubmissionNotice && !HasActiveBatchUndo &&
+                !History.HasActiveUndo && !History.Remaps.HasPending && at.HasValue && FocusPosition(at.Value);
         }
 
         private bool FocusPosition(Unity.Mathematics.float3 point)
@@ -281,7 +282,8 @@ namespace UndoLastAction
                 !History.Remaps.HasPending && !m_Refresh.HasPending && !m_Cleanup.HasPending &&
                 m_LastWriteFrame != frame)
             {
-                if (!History.Remaps.NeedsReview && CanStartStep && History.PeekTopTransaction()?.StepId == m_BatchSteps.Peek() &&
+                // Verification is advisory. The pinned step and replay safety gates still apply.
+                if (CanStartStep && History.PeekTopTransaction()?.StepId == m_BatchSteps.Peek() &&
                     History.StartOrResumeUndo(SelectedCategories, Snapshots))
                 {
                     m_BatchSteps.Dequeue();

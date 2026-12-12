@@ -251,6 +251,10 @@ internal static class PolicyTests
         Check(routeJson.Contains("\"kind\":\"route\"") && routeJson.Contains("\"routes\":1") && routeJson.Contains("\"hasBounds\":true"),
             "SerializeHistoryJson emits route kind, route count, and hasBounds flag.");
         var defaultSettings = new Settings(null);
+        Check(!defaultSettings.EnableRestoreDiagnostics, "restore diagnostics default off for new and legacy settings");
+        defaultSettings.EnableRestoreDiagnostics = true;
+        defaultSettings.SetDefaults();
+        Check(!defaultSettings.EnableRestoreDiagnostics, "reset disables restore diagnostics");
         Check(defaultSettings.UndoTrackRoutes && !defaultSettings.EnableHistoryPreviewOverlay,
             "Settings defaults enable UndoTrackRoutes and keep EnableHistoryPreviewOverlay off by default.");
 

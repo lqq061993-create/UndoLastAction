@@ -56,7 +56,7 @@ export function renderRichTooltip(title: string, desc: string): JSX.Element {
 
 const UNDO_NOTICE_FALLBACKS: Record<string, string> = {
     RestoreChecking: "Checking rebuilt assets…",
-    RestoreReview: "Check these objects in the city before continuing.",
+    RestoreReview: "Some targets are still unconfirmed. You can check them in the city.",
     UndoGeometryOnly: "Undo rebuilds geometry, not households or simulation state.",
     UndoBarrierTimeout: "Undo paused while waiting for the game to commit deletion. Resume to check again.",
     UndoUnavailable: "Undo is unavailable for this game build.",

@@ -2,6 +2,6 @@
   "id": "UndoLastAction",
   "displayName": "撤回上一步（测试版）",
   "author": "DaFeiYu × HaJiMi × GPT",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "dependencies": []
 }

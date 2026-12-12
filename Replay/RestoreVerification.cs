@@ -14,26 +14,32 @@ namespace UndoLastAction
     internal sealed partial class EntityRemapTable
     {
         private int m_Found, m_Unconfirmed, m_OmittedStops;
-        internal float3? IssuePosition { get; private set; }
+        private object m_DiagnosticsSession;
+        private float3? m_IssuePosition;
+        private bool DiagnosticsActive => m_DiagnosticsSession != null &&
+            m_DiagnosticsSession == Mod.Settings?.RestoreDiagnosticsSession;
+        internal float3? IssuePosition => DiagnosticsActive ? m_IssuePosition : null;
         private string m_FirstIssue;
         private string m_Operation;
-        internal bool NeedsReview => m_Unconfirmed > 0 || m_OmittedStops > 0;
-        internal string Verification => !HasPending && m_Found == 0 && !NeedsReview ? string.Empty :
+        internal bool NeedsReview => DiagnosticsActive && (m_Unconfirmed > 0 || m_OmittedStops > 0);
+        internal string Verification => !DiagnosticsActive || (!HasPending && m_Found == 0 && !NeedsReview) ? string.Empty :
             $"{m_Found}|{m_Unconfirmed}|{m_Pending.Count}|{m_OmittedStops}|{m_FirstIssue}";
 
         internal void BeginVerification(string operation)
         {
+            m_DiagnosticsSession = operation == null ? null : Mod.Settings?.RestoreDiagnosticsSession;
             m_Operation = operation;
             m_Found = m_Unconfirmed = m_OmittedStops = 0;
             m_FirstIssue = null;
-            IssuePosition = null;
+            m_IssuePosition = null;
         }
 
         internal void OmitStop(Entity route, int ordinal, float3? position = null)
         {
+            if (!DiagnosticsActive) return;
             m_OmittedStops++;
             if (m_FirstIssue == null && position.HasValue && math.all(math.isfinite(position.Value)))
-                IssuePosition = position;
+                m_IssuePosition = position;
             m_FirstIssue ??= $"stop|{route.Index}|{ordinal}";
             if (m_OmittedStops <= 8) StatusLogger.Write($"[State: restore-skip, Operation: {m_Operation}, Route: {route}, Stop: {ordinal}]");
         }
@@ -109,6 +115,7 @@ namespace UndoLastAction
 
         private void Report(Request r, string issue)
         {
+            if (!DiagnosticsActive) return;
             if (issue == null) { m_Found++; return; }
             m_Unconfirmed++;
             if (m_FirstIssue == null)
@@ -121,7 +128,7 @@ namespace UndoLastAction
                 }
                 else if (r.Waypoints != null && r.Stop > 0 && r.Stop <= r.Waypoints.Length)
                     at = r.Waypoints[r.Stop - 1].Position;
-                if (math.all(math.isfinite(at))) IssuePosition = at;
+                if (math.all(math.isfinite(at))) m_IssuePosition = at;
             }
             m_FirstIssue ??= $"{issue}|{r.Original.Index}|{r.Stop}";
             if (m_Unconfirmed <= 8)

@@ -8,7 +8,15 @@ using UndoLastAction;
 
 internal static partial class HarnessProgram
 {
-    private static void VerifyRebuiltAssets()
+    private static void WithDiagnostics(Action test)
+    {
+        bool previous = Mod.Settings.EnableRestoreDiagnostics;
+        Mod.Settings.EnableRestoreDiagnostics = true;
+        try { test(); }
+        finally { Mod.Settings.EnableRestoreDiagnostics = previous; }
+    }
+
+    private static void VerifyRebuiltAssets() => WithDiagnostics(() =>
     {
         var em = new EntityManager();
         var table = new EntityRemapTable();
@@ -28,6 +36,29 @@ internal static partial class HarnessProgram
             table.ExpectObject(old, prefab, 77, float3.zero, quaternion.identity, default, true, road);
             table.Observe(em, query, frame);
         }
+        em.RemoveComponent<Created>(building);
+        em.Set(building, new Game.Buildings.Building { m_RoadEdge = road });
+        Start();
+        table.Observe(em, query, frame + 4);
+        Check(table.HasPending, "late building creation should not be classified at frame four");
+        em.Set(building, new Created());
+        table.Observe(em, query, frame + 6);
+        table.Observe(em, query, frame + 12);
+        Check(table.Resolve(em, old, prefab) == building, "building arriving at frame six is mapped");
+        em.RemoveComponent<Created>(building);
+        Start();
+        em.Set(building, new Created());
+        table.Observe(em, query, frame + 6);
+        Entity twin = MakeStaticObject(em, 61004, prefab, float3.zero, true);
+        em.Set(twin, new Game.Buildings.Building { m_RoadEdge = road });
+        em.Set(twin, new PseudoRandomSeed { m_Seed = 77 });
+        em.Set(twin, new Created());
+        table.Observe(em, query, frame + 7);
+        table.Observe(em, query, frame + 8);
+        Check(table.Verification.Contains("ambiguous") && table.Resolve(em, old, prefab) == old,
+            "two late matches cannot redirect redo to the first building");
+        em.DestroyEntity(twin);
+        em.Set(building, new Game.Buildings.Building());
         Start();
         table.Observe(em, query, frame + 4);
         Check(table.HasPending, "allow the driveway to settle");
@@ -47,11 +78,27 @@ internal static partial class HarnessProgram
         em.Set(building, new PrefabRef { m_Prefab = road });
         table.Observe(em, query, frame + 4);
         Check(table.NeedsReview && table.Resolve(em, old, prefab) == old, "last-frame replacement cannot inherit a remap");
+        Mod.Settings.EnableRestoreDiagnostics = false;
+        Check(table.Verification == "" && !table.IssuePosition.HasValue && !table.NeedsReview,
+            "turning checks off hides stale details");
+        Mod.Settings.EnableRestoreDiagnostics = true;
+        Check(table.Verification == "" && !table.IssuePosition.HasValue, "re-enabling cannot revive an old issue");
+        Mod.Settings.EnableRestoreDiagnostics = false;
+        Start();
+        table.OmitStop(old, 1, float3.zero);
+        table.Observe(em, query, frame + 8);
+        Check(!table.HasPending && table.Resolve(em, old, prefab) == old && !table.NeedsReview &&
+            table.Verification == "" && !table.IssuePosition.HasValue, "silent timeout still rejects a wrong prefab");
+        em.Set(building, new PrefabRef { m_Prefab = prefab });
+        Start();
+        table.Observe(em, query, frame + 4);
+        Check(table.Resolve(em, old, prefab) == building && table.Verification == "",
+            "disabled diagnostics still map valid buildings for redo");
         table.Clear();
         Check(table.Verification == "", "world reset discards verification");
-    }
+    });
 
-    private static void VerifyRebuiltRoute()
+    private static void VerifyRebuiltRoute() => WithDiagnostics(() =>
     {
         var em = new EntityManager();
         var table = new EntityRemapTable();
@@ -65,6 +112,7 @@ internal static partial class HarnessProgram
             new RouteWaypointSnapshot { ConnectedEntity = stop, Position = pos },
             new RouteWaypointSnapshot { ConnectedEntity = stop, Position = pos * 2 } };
         int frame = UnityEngine.Time.frameCount;
+        table.BeginVerification("route");
         table.ExpectRoute(old, prefab, target);
         table.Observe(em, query, frame);
         table.Observe(em, query, frame + 4);
@@ -82,8 +130,9 @@ internal static partial class HarnessProgram
         replay.CreateForTest();
         try
         {
+            replay.History.Remaps.BeginVerification("route");
             replay.History.Remaps.OmitStop(old, 3, pos * 2);
-            Check(replay.FocusRestoreIssue() && camera.pivot.x == 20, "jump to the omitted stop position");
+            Check(!replay.FocusRestoreIssue(), "no camera jump without a submitted replay");
             camera.controllerEnabled = false;
             Check(!replay.FocusRestoreIssue(), "disabled camera is left alone");
             replay.Reset();
@@ -96,9 +145,9 @@ internal static partial class HarnessProgram
         em.RemoveComponent<Game.Routes.Connected>(em.GetBuffer<Game.Routes.RouteWaypoint>(route)[1].m_Waypoint);
         table.Observe(em, query, frame + 4);
         Check(table.Verification == "0|1|0|0|stop|62003|2", "in-place route checks every connection without Created");
-    }
+    });
 
-    private static void VerifyNetworkAndCoverage()
+    private static void VerifyNetworkAndCoverage() => WithDiagnostics(() =>
     {
         var em = new EntityManager();
         var table = new EntityRemapTable();
@@ -118,6 +167,7 @@ internal static partial class HarnessProgram
         void Observe()
         {
             table.Clear();
+            table.BeginVerification("network");
             table.ExpectNet(old, prefab, 10, path);
             table.Observe(em, query, UnityEngine.Time.frameCount);
             table.Observe(em, query, UnityEngine.Time.frameCount + 4);
@@ -146,7 +196,7 @@ internal static partial class HarnessProgram
         em.Set(prop, new Deleted());
         replay.PrepareBatchedCapture(em, plan);
         Check(replay.GetPreparedCoverage().captured == 0, "a later capture reads live state even for the same selection");
-    }
+    });
 
     private static void BenchmarkCoverage()
     {

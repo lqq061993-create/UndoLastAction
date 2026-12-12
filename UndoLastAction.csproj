@@ -4,7 +4,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>UndoLastAction</AssemblyName>
     <RootNamespace>UndoLastAction</RootNamespace>
-    <Version>0.2.0</Version>
+    <Version>0.2.1</Version>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
     <NoStdLib>true</NoStdLib>

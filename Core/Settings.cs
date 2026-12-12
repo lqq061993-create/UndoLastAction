@@ -93,6 +93,20 @@ namespace UndoLastAction
         [SettingsUISection(TabGeneral, GroupGlobalUndo)]
         public bool EnableHistoryPreviewOverlay { get; set; } = false;
 
+        // Only replays started during the current opt-in may publish diagnostics.
+        internal object RestoreDiagnosticsSession { get; private set; }
+
+        [SettingsUISection(TabGeneral, GroupGlobalUndo)]
+        public bool EnableRestoreDiagnostics
+        {
+            get => RestoreDiagnosticsSession != null;
+            set
+            {
+                if (value != EnableRestoreDiagnostics)
+                    RestoreDiagnosticsSession = value ? new object() : null;
+            }
+        }
+
         [SettingsUISection(TabGeneral, GroupGlobalUndo)]
         [SettingsUISlider(min = 1f, max = 20f, step = 1f)]
         public int MaxUndoHistorySteps { get; set; } = 10;
@@ -170,6 +184,7 @@ namespace UndoLastAction
             EnableSpatialBuildingBatching = false;
             EnableUndoToast = true;
             EnableHistoryPreviewOverlay = false;
+            EnableRestoreDiagnostics = false;
             MaxUndoHistorySteps = GlobalUndoPolicy.DefaultHistoryDepth;
             EnableUndoProgressFx = false;
             UseWhiteGlass = true;

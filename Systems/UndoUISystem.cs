@@ -209,16 +209,16 @@ namespace UndoLastAction
             int undoTotal = undoBusy ? undoUi.ActiveTotalCount : 0;
             string undoNotice = undoUi.Notice ?? string.Empty;
             string undoFinishedNotice = undoUi.FinishedNotice ?? string.Empty;
-            string verification = canUse && undoFinishedNotice.Length > 0 ? replay.History.Remaps.Verification : string.Empty;
-            if (verification.Length > 0 && (undoFinishedNotice == "UndoSubmitted" || undoFinishedNotice == "RedoSubmitted" ||
-                undoFinishedNotice == "UndoSubmittedPartial" || undoFinishedNotice == "RedoSubmittedPartial"))
+            string verification = canUse && !undoBusy && replay.History.HasSubmissionNotice
+                ? replay.History.Remaps.Verification : string.Empty;
+            if (verification.Length > 0)
             {
                 if (replay.History.Remaps.HasPending) undoFinishedNotice = "RestoreChecking";
                 else if (replay.History.Remaps.NeedsReview) undoFinishedNotice = "RestoreReview";
             }
             m_RestoreVerification.Update(verification);
             m_ModConflict.Update(canUse && LoadedMods.HasConflict);
-            m_CanFocusIssue.Update(verification.Length > 0 && replay.History.Remaps.IssuePosition.HasValue);
+            m_CanFocusIssue.Update(undoFinishedNotice == "RestoreReview" && replay.History.Remaps.IssuePosition.HasValue);
             int undoNotCaptured = undoUi.NotCapturedCount;
             int undoHistoryDepth = undoUi.HistoryDepth;
             bool undoZeroMatch = undoUi.ZeroMatch;

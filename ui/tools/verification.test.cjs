@@ -24,3 +24,7 @@ test("identifies the building with missing access and reports omitted stops sepa
     assert.match(summary("0|1|0|0|entrance|61001|0"), /Building #61001 · road entrance/);
     assert.match(summary("1|0|0|1|stop|94|2"), /Skipped stops 1.*Route #94 · stop 2/);
 });
+
+test("disabled checks keep the submission and skip counts without a review summary", () => {
+    assert.equal(summary(""), "Submitted 2 / 3 · Skipped: 1");
+});
