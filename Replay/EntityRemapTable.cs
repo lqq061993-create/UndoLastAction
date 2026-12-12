@@ -155,6 +155,8 @@ namespace UndoLastAction
             return current;
         }
 
+        internal void CancelFrame(int frame) => m_Pending.RemoveAll(request => request.SubmittedFrame == frame);
+
         internal void Clear()
         {
             m_Pending.Clear();

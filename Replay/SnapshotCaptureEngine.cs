@@ -320,6 +320,8 @@ namespace UndoLastAction
 
         private static bool IsBudgetCaptureRoot(EntityManager em, Entity entity, DeletionPlan plan)
         {
+            if (em.HasComponent<Vehicle>(entity) || em.HasComponent<Creature>(entity) ||
+                em.HasComponent<Game.Objects.Moving>(entity)) return false;
             if (em.HasComponent<Edge>(entity)) return IsStandaloneCaptureEdge(em, entity, plan);
             if (em.HasComponent<Area>(entity)) return TryGetAreaCaptureOwner(em, entity, plan, out _);
             return (em.HasComponent<Building>(entity) || em.HasComponent<GameObject>(entity)) &&
@@ -371,7 +373,7 @@ namespace UndoLastAction
             }
 
             // Never recreate transient simulation entities (vehicles, citizens, animals).
-            if (em.HasComponent<Vehicle>(entity) || em.HasComponent<Creature>(entity))
+            if (em.HasComponent<Vehicle>(entity) || em.HasComponent<Creature>(entity) || em.HasComponent<Game.Objects.Moving>(entity))
             {
                 return false;
             }

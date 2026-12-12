@@ -26,7 +26,7 @@ using GameObject = Game.Objects.Object;
 
 namespace UndoLastAction
 {
-    internal struct UndoRestoreCarrier : IComponentData { }
+    internal struct UndoRestoreCarrier : IComponentData { internal int Frame; }
 
     internal sealed class OrphanCarrierCleanup
     {
@@ -35,7 +35,7 @@ namespace UndoLastAction
         internal static Entity CreateCarrier(EntityCommandBuffer buffer)
         {
             Entity carrier = buffer.CreateEntity();
-            buffer.AddComponent<UndoRestoreCarrier>(carrier);
+            buffer.AddComponent(carrier, new UndoRestoreCarrier { Frame = UnityEngine.Time.frameCount });
             return carrier;
         }
 

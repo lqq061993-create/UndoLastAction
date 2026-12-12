@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using Colossal.Serialization.Entities;
 using Game;
 using Game.Common;
 using Game.Input;
 using Game.Rendering;
+using Game.Routes;
 using Game.Simulation;
 using Game.Tools;
 using Unity.Collections;
@@ -26,8 +28,9 @@ namespace UndoLastAction
         private EntityQuery m_Carriers;
         private EntityQuery m_TempCarriers;
         private EntityQuery m_TempEntities;
-        private EntityQuery m_WarningTemps;
-        private EntityQuery m_ErrorTemps;
+        private EntityQuery m_ForeignDefinitions;
+        private ToolBaseSystem m_EmitTool;
+        private bool m_TempConflict;
         private ConnectionRefreshCoordinator m_Refresh;
         private OrphanCarrierCleanup m_Cleanup;
         private BulkDeleteCaptureHost m_BulkCapture;
@@ -43,7 +46,8 @@ namespace UndoLastAction
         private int m_HoveredStepId = -1;
         private int m_BatchUndoTotal;
         private int m_BatchUndoCompleted;
-        private int m_BatchUndoRemaining;
+        private readonly Queue<int> m_BatchSteps = new Queue<int>();
+        private int m_BatchUndoRemaining => m_BatchSteps.Count;
 
         internal int HoveredStepId => m_HoveredStepId;
         internal int BatchUndoTotal => m_BatchUndoTotal;
@@ -71,7 +75,8 @@ namespace UndoLastAction
             m_TempCyclePendingApply || m_TempEmitFrame == UnityEngine.Time.frameCount ||
             m_TempApplyFrame == UnityEngine.Time.frameCount ||
             (m_Refresh?.HasPending ?? false) || (m_Cleanup?.HasPending ?? false) || m_LastWriteFrame == UnityEngine.Time.frameCount;
-        internal bool CanStart => CanUse && Compatibility.CanReplay && !YieldsToTool &&
+        internal bool CanStart => !HasActiveBatchUndo && CanStartStep;
+        private bool CanStartStep => CanUse && Compatibility.CanReplay && !YieldsToTool &&
             !(m_BulkCapture?.BlocksReplay ?? false) && !History.Remaps.HasPending && !History.IsReplaying &&
             !m_TempCyclePendingApply;
         internal UndoAssetMask SelectedCategories => Mod.Settings?.BuildUndoMask() ?? UndoAssetMask.All;
@@ -101,15 +106,10 @@ namespace UndoLastAction
                     All = new[] { ComponentType.ReadWrite<Temp>() },
                     None = new[] { ComponentType.ReadOnly<Deleted>() },
                 });
-                m_WarningTemps = GetEntityQuery(new EntityQueryDesc
+                m_ForeignDefinitions = GetEntityQuery(new EntityQueryDesc
                 {
-                    All = new[] { ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Warning>() },
-                    None = new[] { ComponentType.ReadOnly<Deleted>() },
-                });
-                m_ErrorTemps = GetEntityQuery(new EntityQueryDesc
-                {
-                    All = new[] { ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Error>() },
-                    None = new[] { ComponentType.ReadOnly<Deleted>() },
+                    All = new[] { ComponentType.ReadOnly<CreationDefinition>() },
+                    None = new[] { ComponentType.ReadOnly<UndoRestoreCarrier>(), ComponentType.ReadOnly<Deleted>() },
                 });
             }
             Snapshots.Remaps = History.Remaps;
@@ -141,6 +141,8 @@ namespace UndoLastAction
             m_Cleanup = new OrphanCarrierCleanup();
             m_LastWriteFrame = -1;
             m_TempCyclePendingApply = false;
+            m_EmitTool = null;
+            m_TempConflict = false;
             m_TempEmitFrame = -1;
             m_TempApplyFrame = -1;
             m_TempRequireToolRefresh = false;
@@ -157,7 +159,7 @@ namespace UndoLastAction
         {
             m_BatchUndoTotal = 0;
             m_BatchUndoCompleted = 0;
-            m_BatchUndoRemaining = 0;
+            m_BatchSteps.Clear();
         }
 
         internal bool RequestUndo()
@@ -187,7 +189,8 @@ namespace UndoLastAction
 
             m_BatchUndoTotal = steps;
             m_BatchUndoCompleted = 0;
-            m_BatchUndoRemaining = steps - 1;
+            // Pin the exact history entries. A partial restore may leave the same step on top.
+            for (int i = 1; i < steps; i++) m_BatchSteps.Enqueue(History.StepIdAtDepth(i));
             if (!History.StartOrResumeUndo(SelectedCategories, Snapshots))
             {
                 ClearBatchUndoQueue();
@@ -198,7 +201,6 @@ namespace UndoLastAction
 
         internal bool RequestRedo()
         {
-            ClearBatchUndoQueue();
             if (!CanStart) return false;
             return History.StartOrResumeRedo(SelectedCategories, Snapshots);
         }
@@ -212,6 +214,7 @@ namespace UndoLastAction
         internal void Stop()
         {
             ClearBatchUndoQueue();
+            if (m_TempCyclePendingApply) m_TempConflict = true;
             if (History.StopActiveUndo(Snapshots))
                 m_Refresh.Schedule(Snapshots, History);
         }
@@ -267,9 +270,10 @@ namespace UndoLastAction
                 !History.Remaps.HasPending && !m_Refresh.HasPending && !m_Cleanup.HasPending &&
                 m_LastWriteFrame != frame)
             {
-                if (CanStart && History.StartOrResumeUndo(SelectedCategories, Snapshots))
+                if (CanStartStep && History.PeekTopTransaction()?.StepId == m_BatchSteps.Peek() &&
+                    History.StartOrResumeUndo(SelectedCategories, Snapshots))
                 {
-                    m_BatchUndoRemaining--;
+                    m_BatchSteps.Dequeue();
                 }
                 else
                 {
@@ -301,6 +305,7 @@ namespace UndoLastAction
             {
                 m_LastWriteFrame = frame;
                 ToolBaseSystem activeTool = Tools?.activeTool;
+                if (activeTool?.applyMode == ApplyMode.Apply || Tools.applyMode == ApplyMode.Apply) return;
                 Snapshots.UseTempModeForBuildingUnits = s_ApplyModeSetter != null && activeTool != null;
                 Snapshots.EnableSpatialBuildingBatching = Mod.Settings != null && Mod.Settings.EnableSpatialBuildingBatching;
                 var cityConfig = World.GetExistingSystemManaged<Game.City.CityConfigurationSystem>();
@@ -315,7 +320,9 @@ namespace UndoLastAction
                 {
                     m_TempCyclePendingApply = true;
                     m_TempEmitFrame = frame;
-                    TrySetToolApplyMode(activeTool, ApplyMode.Clear);
+                    m_EmitTool = activeTool;
+                    m_TempConflict = !m_TempEntities.IsEmptyIgnoreFilter || !m_ForeignDefinitions.IsEmptyIgnoreFilter;
+                    if (!m_TempConflict && !TrySetToolApplyMode(activeTool, ApplyMode.Clear)) m_TempConflict = true;
                 }
                 if (completed)
                 {
@@ -360,63 +367,122 @@ namespace UndoLastAction
                 m_Cleanup.Advance(EntityManager, m_Carriers, m_Barrier, hadReplay);
         }
 
+        internal void CheckTempDefinitions()
+        {
+            if (m_TempCyclePendingApply && !m_ForeignDefinitions.IsEmptyIgnoreFilter) m_TempConflict = true;
+        }
+
         private void CompletePendingTempBuildingApply(int frame)
         {
             Dependency.Complete();
             m_LastWriteFrame = frame;
             m_TempCyclePendingApply = false;
             m_TempApplyFrame = frame;
+            ToolBaseSystem tool = Tools?.activeTool;
+            bool isolated = !m_TempConflict && frame == m_TempEmitFrame + 1 && tool != null &&
+                ReferenceEquals(tool, m_EmitTool) && tool.applyMode != ApplyMode.Apply &&
+                m_ForeignDefinitions.IsEmptyIgnoreFilter && Compatibility.CanReplay;
+            m_EmitTool = null;
 
-            // Zero Temp cost & value so ToolApplySystem deducts $0 and does not credit/penalize PlayerMoney.
-            if (!m_TempEntities.IsEmptyIgnoreFilter)
+            using (var carriers = m_TempCarriers.ToEntityArray(Allocator.Temp))
+            using (var temps = m_TempEntities.ToEntityArray(Allocator.Temp))
             {
-                using (NativeArray<Entity> temps = m_TempEntities.ToEntityArray(Allocator.Temp))
+                // ApplyMode is global. Validate the complete preview BEFORE editing even one entity.
+                isolated = isolated && OwnsEntirePreview(carriers, temps);
+                for (int i = 0; i < carriers.Length; i++)
+                {
+                    Entity carrier = carriers[i];
+                    if (EntityManager.GetComponentData<UndoRestoreCarrier>(carrier).Frame != m_TempEmitFrame) continue;
+                    EntityManager.RemoveComponent<Updated>(carrier);
+                    EntityManager.AddComponent<Deleted>(carrier);
+                }
+
+                if (isolated && TrySetToolApplyMode(tool, ApplyMode.Apply))
                 {
                     for (int i = 0; i < temps.Length; i++)
                     {
                         Entity e = temps[i];
                         Temp t = EntityManager.GetComponentData<Temp>(e);
-                        if (t.m_Cost != 0 || t.m_Value != 0)
-                        {
-                            t.m_Cost = 0;
-                            t.m_Value = 0;
-                            EntityManager.SetComponentData(e, t);
-                        }
+                        t.m_Cost = t.m_Value = 0;
+                        EntityManager.SetComponentData(e, t);
+                        if (EntityManager.HasComponent<Warning>(e)) EntityManager.RemoveComponent<Warning>(e);
+                        if (EntityManager.HasComponent<Error>(e)) EntityManager.RemoveComponent<Error>(e);
                     }
+                    m_TempRequireToolRefresh = true;
+                    return;
                 }
             }
 
-            // Strip Warning & Error directly before ToolOutputSystem runs ApplyTool so ToolApplySystem
-            // never deletes warning-tagged Temp entities during promotion.
-            if (!m_WarningTemps.IsEmptyIgnoreFilter)
+            ClearBatchUndoQueue();
+            History.AbortTempApply(Snapshots, m_TempEmitFrame);
+            StatusLogger.Write($"[State: undo-temp-conflict, Frame: {frame}]");
+        }
+
+        private bool OwnsEntirePreview(NativeArray<Entity> carriers, NativeArray<Entity> temps)
+        {
+            if (temps.Length == 0 || carriers.Length == 0) return false;
+            var matched = new HashSet<Entity>();
+            var roots = new HashSet<Entity>();
+            for (int i = 0; i < temps.Length; i++)
             {
-                EntityManager.RemoveComponent<Warning>(m_WarningTemps);
-            }
-            if (!m_ErrorTemps.IsEmptyIgnoreFilter)
-            {
-                EntityManager.RemoveComponent<Error>(m_ErrorTemps);
+                Entity e = temps[i];
+                if (EntityManager.HasComponent<Owner>(e)) continue;
+                Temp temp = EntityManager.GetComponentData<Temp>(e);
+                Entity match = Entity.Null;
+                for (int j = 0; j < carriers.Length; j++)
+                {
+                    Entity carrier = carriers[j];
+                    if (EntityManager.GetComponentData<UndoRestoreCarrier>(carrier).Frame != m_TempEmitFrame ||
+                        !MatchesPreview(carrier, e, temp)) continue;
+                    if (match != Entity.Null) return false;
+                    match = carrier;
+                }
+                if (match == Entity.Null || !matched.Add(match)) return false;
+                roots.Add(e);
             }
 
-            // Clean up Frame F's UndoRestoreCarrier CreationDefinitions safely via Deleted (idempotent with
-            // any active tool's DestroyDefinitions ECB in ToolOutputBarrier) and strip Updated so they cannot re-run.
-            if (!m_TempCarriers.IsEmptyIgnoreFilter)
+            // A child must be owned by a confirmed root, never merely close to the building.
+            for (int i = 0; i < temps.Length; i++)
             {
-                EntityManager.RemoveComponent<Updated>(m_TempCarriers);
-                EntityManager.AddComponent<Deleted>(m_TempCarriers);
+                Entity e = temps[i];
+                for (int depth = 0; !roots.Contains(e); depth++)
+                {
+                    if (depth >= 8 || !EntityManager.HasComponent<Owner>(e)) return false;
+                    e = EntityManager.GetComponentData<Owner>(e).m_Owner;
+                }
             }
+            return roots.Count > 0;
+        }
 
-            ToolBaseSystem activeTool = Tools?.activeTool;
-            if (!m_TempEntities.IsEmptyIgnoreFilter && activeTool != null && TrySetToolApplyMode(activeTool, ApplyMode.Apply))
+        private bool MatchesPreview(Entity carrier, Entity e, Temp temp)
+        {
+            CreationDefinition def = EntityManager.GetComponentData<CreationDefinition>(carrier);
+            if (def.m_Original != temp.m_Original || !EntityManager.HasComponent<Game.Prefabs.PrefabRef>(e) ||
+                EntityManager.GetComponentData<Game.Prefabs.PrefabRef>(e).m_Prefab != def.m_Prefab) return false;
+            if (EntityManager.HasBuffer<WaypointDefinition>(carrier))
             {
-                m_TempRequireToolRefresh = true;
-                return;
+                if (!EntityManager.HasComponent<Route>(e)) return false;
+                if (def.m_Original != Entity.Null)
+                    return ((def.m_Flags & CreationFlags.Delete) != 0) == ((temp.m_Flags & TempFlags.Delete) != 0);
+                if ((temp.m_Flags & TempFlags.Create) == 0 || !EntityManager.HasBuffer<RouteWaypoint>(e)) return false;
+                var expected = EntityManager.GetBuffer<WaypointDefinition>(carrier, true);
+                var actual = EntityManager.GetBuffer<RouteWaypoint>(e, true);
+                if (actual.Length == 0 || actual.Length != expected.Length) return false;
+                for (int i = 0; i < expected.Length; i++)
+                {
+                    Entity waypoint = actual[i].m_Waypoint;
+                    if (!EntityManager.HasComponent<Game.Routes.Position>(waypoint) ||
+                        Unity.Mathematics.math.distancesq(expected[i].m_Position,
+                            EntityManager.GetComponentData<Game.Routes.Position>(waypoint).m_Position) > 0.25f)
+                        return false;
+                }
+                return true;
             }
-
-            if (activeTool != null)
-            {
-                TrySetToolApplyMode(activeTool, ApplyMode.Clear);
-            }
-            StatusLogger.Write($"[State: undo-temp-apply-skipped, Frame: {frame}, HasTemps: {!m_TempEntities.IsEmptyIgnoreFilter}, HasTool: {activeTool != null}]");
+            if (!EntityManager.HasComponent<ObjectDefinition>(carrier) ||
+                !EntityManager.HasComponent<Game.Objects.Transform>(e) || (temp.m_Flags & TempFlags.Create) == 0) return false;
+            return Unity.Mathematics.math.distancesq(
+                EntityManager.GetComponentData<ObjectDefinition>(carrier).m_Position,
+                EntityManager.GetComponentData<Game.Objects.Transform>(e).m_Position) < 0.0001f;
         }
 
         private static bool TrySetToolApplyMode(ToolBaseSystem tool, ApplyMode mode)
@@ -448,12 +514,13 @@ namespace UndoLastAction
             bool canRedo = canUse && CanStart && History.CanRedo(SelectedCategories);
             SetEnabled(m_Undo, canUndo);
             SetEnabled(m_Redo, canRedo);
-            SetEnabled(m_Pause, canUse && History.HasActiveUndo);
-            SetEnabled(m_Stop, canUse && History.HasActiveUndo);
+            bool canInterrupt = canUse && (History.HasActiveUndo || HasActiveBatchUndo);
+            SetEnabled(m_Pause, canInterrupt);
+            SetEnabled(m_Stop, canInterrupt);
             if (!canUse) return;
 
-            if (m_Stop?.WasPressedThisFrame() == true && History.HasActiveUndo) Stop();
-            else if (m_Pause?.WasPressedThisFrame() == true && History.HasActiveUndo)
+            if (m_Stop?.WasPressedThisFrame() == true && canInterrupt) Stop();
+            else if (m_Pause?.WasPressedThisFrame() == true && canInterrupt)
             {
                 if (History.IsPaused)
                 {

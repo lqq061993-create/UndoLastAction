@@ -261,6 +261,12 @@ namespace UndoLastAction
             m_NetPositionRejected = 0;
             m_MaxNetPosDrift = 0f;
 
+            // A cancelled preview may return its untouched transaction to the stack.
+            // The next start owns a new set of counters and refresh requests.
+            snap.RestoredCount = snap.SkippedCount = snap.OccupiedSkippedCount = 0;
+            snap.HasOwnerTimeout = false;
+            snap.SubmittedBuildings.Clear();
+            snap.SubmittedNets.Clear();
             snap.Verdicts = null;
             snap.IdentityGate = false;
             snap.EmittedNets.Clear();

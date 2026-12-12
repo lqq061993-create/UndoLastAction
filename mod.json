@@ -2,7 +2,7 @@
   "id": "UndoLastAction",
   "displayName": "撤回上一步（测试版）",
   "author": "DaFeiYu × HaJiMi × GPT",
-  "version": "0.1",
+  "version": "0.1.1",
   "description": "《城市：天际线 II》独立全局撤回与重做模组（批量删除模组的子 Mod 测试版，AI 制作）。请勿与旧版内置撤回的批量删除模组重复订阅。",
   "isCodeMod": true,
   "dependencies": []

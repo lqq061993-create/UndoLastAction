@@ -224,6 +224,8 @@ namespace UndoLastAction
         internal GlobalUndoTransaction PeekTopTransaction() => m_History.Peek();
         internal GlobalUndoTransaction PeekTopRedoTransaction() => m_RedoStack.Peek();
 
+        internal int StepIdAtDepth(int depth) => m_History.GetNewestAt(depth).StepId;
+
         internal int CountStepsToUndoThrough(int targetStepId)
         {
             if (targetStepId <= 0) return 0;
@@ -547,7 +549,7 @@ namespace UndoLastAction
         {
             if (IsPaused)
             {
-                return true;
+                return !m_ActiveIsRedo;
             }
             if (m_ActiveTx != null)
             {
@@ -620,7 +622,7 @@ namespace UndoLastAction
                         summaries.Add(tx.ToSummary());
                     }
                 }
-                m_CachedHistoryJson = GlobalUndoPolicy.SerializeHistoryJson(summaries, maxItems: 12);
+                m_CachedHistoryJson = GlobalUndoPolicy.SerializeHistoryJson(summaries, maxItems: GlobalUndoPolicy.MaxHistoryDepth);
                 m_CachedHistoryJsonRevision = m_HistoryRevision;
             }
 

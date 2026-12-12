@@ -328,7 +328,15 @@ namespace UndoLastAction
                 : 0;
             m_FinishedNotice = m_ActiveIsRedo ? "RedoStopped" : "UndoStopped";
 
-            if (!m_ActiveIsRedo)
+            // No phase has run yet. Return the complete transaction, including its original step id.
+            if (m_ActivePhaseIndex == 0 && !m_ActiveUsingDeletionUndo && m_ActiveRouteIndex == 0 &&
+                m_ActiveCompletedWork == 0 && m_ActiveSkippedWork == 0)
+            {
+                if (m_ActiveIsRedo) m_RedoStack.Push(m_ActiveTx);
+                else m_History.Push(m_ActiveTx);
+                MarkHistoryChanged();
+            }
+            else if (!m_ActiveIsRedo)
             {
                 RetainUnselectedCategories();
             }
@@ -752,6 +760,27 @@ namespace UndoLastAction
             if (movedTarget > 0) parts.Add("moved_target:" + movedTarget);
             if (occupiedLot > 0) parts.Add("occupied_lot:" + occupiedLot);
             return string.Join(";", parts);
+        }
+
+        internal void AbortTempApply(SnapshotReplay deletionUndo, int frame)
+        {
+            if (m_ActiveTx == null) return;
+            // Only a single, isolated request is safe to retry. Earlier batches may already be permanent.
+            if (m_ActivePhaseIndex == 0 && m_ActiveTotalWork == 1)
+            {
+                m_EntityRemaps.CancelFrame(frame);
+                if (m_ActiveUsingDeletionUndo) deletionUndo.ClearHistory();
+                if (m_ActiveIsRedo) m_RedoStack.Push(m_ActiveTx);
+                else m_History.Push(m_ActiveTx);
+                MarkHistoryChanged();
+                m_FinishedNotice = "UndoTempConflict";
+                m_FinishedTotalCount = 1;
+                RecordCompletionToast(m_ActiveTx, m_ActiveIsRedo);
+                ClearActiveReplayState(deletionUndo, clearHistory: false);
+                RefreshIdleNotice();
+                return;
+            }
+            FailActiveReplay(deletionUndo, "UndoTempConflict");
         }
 
         private void FailActiveReplay(SnapshotReplay deletionUndo, string reason)

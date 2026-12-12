@@ -74,6 +74,10 @@ $actualHash = (Get-FileHash -Path $dllPath -Algorithm SHA256).Hash.ToUpperInvari
 if ([string]::IsNullOrWhiteSpace($modJson.id) -or [string]::IsNullOrWhiteSpace($modJson.version)) {
     throw "mod.json is missing required id or version fields."
 }
+$assembly = [Reflection.AssemblyName]::GetAssemblyName($dllPath)
+if ($assembly.Name -cne $modJson.id -or $assembly.Version.ToString(3) -cne $modJson.version) {
+    throw "DLL identity $($assembly.FullName) does not match mod.json."
+}
 if ($verJson.ModHash -ne $actualHash) {
     throw "Hash mismatch! verification.json ModHash=$($verJson.ModHash) != actual DLL SHA256=$actualHash"
 }

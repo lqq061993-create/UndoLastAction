@@ -90,6 +90,7 @@ const UNDO_NOTICE_FALLBACKS: Record<string, string> = {
         "All creation requests have been submitted. Whether the game rebuilds them depends on simulation and is not verified.",
     UndoSubmittedPartial:
         "Creation requests submitted with omissions (some items were skipped or not recorded). Whether the game rebuilds them depends on simulation and is not verified.",
+    UndoTempConflict: "Restore stopped because the preview could not be isolated. Close other tools and check the city and history before retrying.",
     UndoStopped: "Undo stopped. The remaining items were not submitted for rebuild.",
     RedoSubmitted: "Redo completed: changes have been re-applied.",
     RedoSubmittedPartial: "Redo completed with omissions (some items were skipped).",

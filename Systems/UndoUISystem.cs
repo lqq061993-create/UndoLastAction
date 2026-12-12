@@ -191,8 +191,9 @@ namespace UndoLastAction
             var undoUi = canUse ? replay.History.GetSelectiveUiSnapshot(selectedCategories, replay.Snapshots) : default;
             UndoAssetMask undoMaskUi = undoUi.HasActiveUndo ? undoUi.EffectiveMask : selectedCategories;
             bool canUndo = canUse && replay.CanStart && undoUi.CanUndo;
-            bool undoInProgress = undoUi.IsInProgress;
-            bool undoBusy = undoUi.HasActiveUndo;
+            bool betweenSteps = canUse && replay.HasActiveBatchUndo && !undoUi.HasActiveUndo;
+            bool undoInProgress = undoUi.IsInProgress || betweenSteps;
+            bool undoBusy = undoUi.HasActiveUndo || betweenSteps;
             int undoNext = undoUi.NextCount;
             int undoRestored = undoBusy ? undoUi.RestoredCount : 0;
             int undoSkipped = undoBusy ? undoUi.SkippedCount : 0;

@@ -4,12 +4,20 @@
 
 # Undo Last Action (Beta) · 撤回上一步（测试版）
 
-**Standalone Global Undo & Redo Mod for *Cities: Skylines II* · v0.1**  
+**Standalone Global Undo & Redo Mod for *Cities: Skylines II* · v0.1.1**<br>
 **Pure ECS Architecture · Zero Harmony Patching · Native Pipeline Replay**
 
 [Paradox Mods (ID: 171545)](https://mods.paradoxplaza.com/mods/171545/Windows) · [Forum Feedback](https://forum.paradoxplaza.com/forum/threads/undo-last-action-beta-0-1-feedback.1954926/) · [简体中文说明](README.md)
 
 </div>
+
+## 0.1.1 beta
+
+[GitHub test build](https://github.com/lqq061993-create/UndoLastAction/releases/tag/v0.1.1) · [Test checklist and roadmap in Chinese](NEXT.md)
+
+Jump-to-step reserves the selected steps. Extra undo and redo commands cannot move the target. Stopping before the first write preserves history. The list displays up to 20 entries. If you use BulkDelete, update both mods to 0.1.1.
+
+Finish other tool previews before restoring buildings or transport lines. If a preview cannot be attributed to this restore, replay stops. Check the city and history before retrying. Earlier batches may already have taken effect. Use a copy of your save.
 
 ---
 
@@ -21,7 +29,7 @@
 >
 > **2. AI-Assisted Creation & Beta Risk Notice**  
 > All C# code, React/Cohtml UI, automated tests, preview artwork, and documentation in this mod were created with **AI collaboration (Gemini / GPT)**.  
-> This is an early **v0.1 Beta** release — please **back up important saves** before testing. Static asset undo submits native rebuild requests and **does not restore simulation state** (households, jobs, economy, vehicles, or citizens). Always rely on save games for critical rollbacks.
+> This is an early **v0.1.1 Beta** release — please **back up important saves** before testing. Static asset undo submits native rebuild requests and **does not restore simulation state** (households, jobs, economy, vehicles, or citizens). Always rely on save games for critical rollbacks.
 
 ---
 
@@ -40,7 +48,7 @@
 | **Transport Routes (`Route`)** | Bus, tram, metro, train & cargo route create, edit & delete | Replays through native `GenerateRoutesSystem -> ApplyRoutesSystem`, preserving route color and degrading gracefully if intermediate stops were demolished | `UndoTrackRoutes` (`true`) |
 | **Bulk Delete Bridge (`BulkDelete`)** | Compatible bulk-deletion mods | Selective 6-category restore (Buildings, Networks, Areas, Trees, Props, Decals) with Pause/Resume/Stop | Always enabled |
 | **Route Style, Policies & Custom Names (`Metadata`)** | Route color, vehicle models, route modifiers, district policies & custom renames | **Zero-cost opt-in watcher**: observes only `ToolSystem.selected` with 15-frame debounce and instant selection-switch flush (zero cost when off) | `UndoTrackRouteStyle` (`false`) / `UndoTrackPoliciesAndNames` (`false`) |
-| **Spatial Parallel Building Batching** | High-throughput bulk restore for ≥6 buildings | Groups buildings **>64m** apart on distinct streets up to **8 per `Temp -> ApplyTool` wave** (5–8× faster on 200-building restores) | `EnableSpatialBuildingBatching` (`false`) |
+| **Spatial Parallel Building Batching** | High-throughput bulk restore for ≥6 buildings | Groups buildings **>64m** apart on distinct streets up to **8 per `Temp -> ApplyTool` wave** | `EnableSpatialBuildingBatching` (`false`) |
 
 ---
 
@@ -48,7 +56,7 @@
 
 | Action | Shortcut / Trigger | Notes |
 | :--- | :--- | :--- |
-| **Undo** | `Ctrl+Z` / Right-click top-left button | Undoes the latest step or resumes a paused replay |
+| **Undo** | `Ctrl+Z` / Right-click top-left button | Undoes the latest step or resumes a paused undo. Use Ctrl+Y to resume redo |
 | **Redo** | `Ctrl+Y` / Redo button in popover | Re-applies the most recently undone step (cleared on any new action) |
 | **History Popover** | Left-click top-left button (`Esc` to close) | Shows 1–20 steps with localized asset names, counts, and quick category toggles |
 | **Camera Focus** | Double-click row / click `⌖` | Smoothly focuses the gameplay camera on that step's affected location |
@@ -63,7 +71,7 @@
 | Mod | Policy | Notes |
 | :--- | :--- | :--- |
 | **Move It** | Auto-yield `Ctrl+Z` | Yields shortcut and pauses capture while Move It is active |
-| **Anarchy** | Compatible | 2-frame rebuild pipeline strips `Warning` / `Error` so overlapping assets undo cleanly |
+| **Anarchy** | In-game verification pending | Mixed previews stop replay. Other tools retain their previews, costs and warnings. |
 | **Line Tool** | Compatible + Coalescing | Recognized for multi-frame brush coalescing when `CoalesceBrushStrokes` is enabled |
 | **Road Builder** | Compatible | Preserves custom road prefabs and in-place composition flags |
 | **Find It / Plop the Growables** | Compatible | Tracks placement, bulldozing, and relocation normally |

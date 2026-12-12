@@ -15,6 +15,7 @@ namespace UndoLastAction
         private readonly Func<bool> m_ReplayPaused;
         private readonly HashSet<int> m_Batches = new HashSet<int>();
         private HashSet<Entity> m_PlannedSubmitted;
+        private (string operation, int revision, int moving) m_Preflight;
         private string m_Ticket;
         private string m_Operation;
         private Func<World, bool> m_ExternalBusy;
@@ -52,15 +53,31 @@ namespace UndoLastAction
             IReadOnlyCollection<Entity> plannedSubmitted, IReadOnlyCollection<Entity> plannedAffected, bool underground)
         {
             var status = QueryStatus(world);
+            m_Preflight = default;
             if (!status.canRecord) return (false, 0, 0, new int[6], status.unavailableReason);
             if (!world.EntityManager.Equals(manager) || plannedSubmitted == null || plannedSubmitted.Count == 0)
                 return (false, 0, 0, new int[6], "UndoInvalidCapture");
             var estimate = new SnapshotReplay();
-            bool partial = estimate.PrepareBatchedCapture(manager, CreatePlan(null, plannedSubmitted, plannedAffected));
+            var plan = CreatePlan(null, plannedSubmitted, plannedAffected);
+            bool partial = estimate.PrepareBatchedCapture(manager, plan);
             var coverage = estimate.GetPreparedCoverage();
             UndoCategoryCounts missed = coverage.uncaptured;
-            return (partial || missed.Total > 0, coverage.captured, missed.Total,
-                new[] { missed.Buildings, missed.Networks, missed.Areas, missed.Trees, missed.Props, missed.Decals }, string.Empty);
+            // Only explicitly selected traffic counts. A depot's incidental vehicles are not extra choices.
+            int moving = 0;
+            if (selectionRoots != null)
+            {
+                foreach (Entity root in selectionRoots)
+                    if (plan.Submitted.Contains(root) && manager.Exists(root) &&
+                        (manager.HasComponent<Game.Vehicles.Vehicle>(root) || manager.HasComponent<Game.Creatures.Creature>(root) ||
+                         manager.HasComponent<Game.Objects.Moving>(root))) moving++;
+            }
+            // v1 only supplies the selected roots here. Carry the count, never the city entities.
+            if (coverage.captured == 0 && missed.Total == 0 && moving == 0)
+                return (true, 0, plannedSubmitted.Count, new int[6], "no_coverage");
+            m_Preflight = (operation, revision, moving);
+            return (partial || missed.Total + moving > 0, coverage.captured, missed.Total + moving,
+                new[] { missed.Buildings, missed.Networks, missed.Areas, missed.Trees, missed.Props, missed.Decals },
+                moving > 0 ? "dynamic_targets" : string.Empty);
         }
 
         public (bool ok, string ticketId, bool isPartial, int captured, int uncaptured, string error) BeginCapture(
@@ -77,13 +94,16 @@ namespace UndoLastAction
             DeletionPlan plan = CreatePlan(null, plannedSubmitted, plannedAffected);
             bool partial = m_Capture.PrepareBatchedCapture(manager, plan);
             var coverage = m_Capture.GetPreparedCoverage();
-            partial |= coverage.uncaptured.Total > 0;
+            int missed = coverage.uncaptured.Total;
+            if (m_Preflight.operation == operation && m_Preflight.revision == revision) missed += m_Preflight.moving;
+            m_Preflight = default;
+            partial |= missed > 0;
 
             m_History.FlushOpenStroke();
             m_PlannedSubmitted = plan.Submitted;
             m_Operation = string.IsNullOrEmpty(operation) ? "Bulk Delete" : operation;
             m_Ticket = Guid.NewGuid().ToString("N");
-            return (true, m_Ticket, partial, coverage.captured, coverage.uncaptured.Total, string.Empty);
+            return (true, m_Ticket, partial, coverage.captured, missed, string.Empty);
         }
 
         public void RecordBatch(World world, string ticketId, int batchSequence, IReadOnlyCollection<Entity> submitted)
@@ -145,6 +165,7 @@ namespace UndoLastAction
 
         private void ClearTicket()
         {
+            m_Preflight = default;
             m_Ticket = null;
             m_Operation = null;
             m_PlannedSubmitted = null;

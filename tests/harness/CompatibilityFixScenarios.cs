@@ -2590,15 +2590,7 @@ internal static partial class HarnessProgram
             replaySys.History.FlushOpenStroke();
             Check(replaySys.History.HistoryDepth == 1, "scenario 89: recorded bulldozed building into History");
 
-            // Pre-existing foreign cursor definition from Bulldoze Tool on Frame F (5000)
-            Entity foreignDefF = em.Make(59220);
-            em.AddComponentData(foreignDefF, new Game.Tools.CreationDefinition
-            {
-                m_Original = em.Make(59221),
-                m_Flags = Game.Tools.CreationFlags.Delete,
-            });
-            em.AddComponentData(foreignDefF, new Game.Common.Updated());
-
+            // Only this replay owns the isolated building preview. Conflict cases run in tests/integration.
             UnityEngine.Time.frameCount = 5000;
             Check(replaySys.RequestUndo(), "scenario 89: RequestUndo starts single-building Temp undo");
             replaySys.UpdateForTest();
@@ -2626,47 +2618,32 @@ internal static partial class HarnessProgram
             Check(undoCarrier != Entity.Null && em.HasComponent<UndoRestoreCarrier>(undoCarrier),
                 "scenario 89: Frame F materialized UndoRestoreCarrier CreationDefinition");
 
-            // PostTool UndoTempGuardSystem on Frame F destroys foreign cursor definition while keeping UndoRestoreCarrier
             guardSys.UpdateForTest();
-            Check(!em.Exists(foreignDefF) && em.Exists(undoCarrier),
-                "scenario 89: PostTool UndoTempGuardSystem destroys foreign Bulldoze CreationDefinition and preserves UndoRestoreCarrier");
+            Check(em.Exists(undoCarrier), "scenario 89: PostTool preserves our own carrier");
 
-            // Simulate Modification1..End producing Temp building + touched street Temp with Cost, Warning, and Error
             Entity tempBld = MakeStaticObject(em, 59230, bldPrefab, new float3(40f, 10f, 40f), building: true);
             em.AddComponentData(tempBld, new Game.Tools.Temp { m_Flags = Game.Tools.TempFlags.Create, m_Cost = 75000, m_Value = 75000 });
             em.AddComponentData(tempBld, new Game.Tools.Warning());
             em.AddComponentData(tempBld, new Game.Tools.Error());
 
-            Entity tempStreet = em.Make(59231);
-            em.AddComponentData(tempStreet, new Game.Tools.Temp { m_Flags = Game.Tools.TempFlags.Modify, m_Cost = 1200, m_Value = 1200 });
-            em.AddComponentData(tempStreet, new Game.Tools.Warning());
-
-            // Frame F+1 (5001): UndoReplaySystem strips Warning/Error, zeroes Cost/Value, marks carrier Deleted, and sets ApplyMode.Apply
             UnityEngine.Time.frameCount = 5001;
-            Entity foreignDefF1 = em.Make(59232);
-            em.AddComponentData(foreignDefF1, new Game.Tools.CreationDefinition { m_Flags = Game.Tools.CreationFlags.Delete });
-
             replaySys.UpdateForTest();
             Check(replaySys.SuppressCapture && replaySys.IsTempGuardActiveForFrame(5001),
                 "scenario 89: Frame F+1 keeps SuppressCapture active and arms PostTool TempGuard");
             Check(activeTool.applyMode == Game.Tools.ApplyMode.Apply,
                 "scenario 89: Frame F+1 sets activeTool.applyMode = ApplyMode.Apply for native ToolOutputSystem promotion");
             Check(em.GetComponentData<Game.Tools.Temp>(tempBld).m_Cost == 0 &&
-                  em.GetComponentData<Game.Tools.Temp>(tempBld).m_Value == 0 &&
-                  em.GetComponentData<Game.Tools.Temp>(tempStreet).m_Cost == 0 &&
-                  em.GetComponentData<Game.Tools.Temp>(tempStreet).m_Value == 0,
-                "scenario 89: Frame F+1 zeroes m_Cost and m_Value on all Temp entities before ApplyTool");
-            Check(!em.HasComponent<Game.Tools.Warning>(tempBld) &&
-                  !em.HasComponent<Game.Tools.Error>(tempBld) &&
-                  !em.HasComponent<Game.Tools.Warning>(tempStreet),
-                "scenario 89: Frame F+1 strips Warning and Error from all Temp entities before ApplyTool");
+                  em.GetComponentData<Game.Tools.Temp>(tempBld).m_Value == 0,
+                "scenario 89: Frame F+1 resets only the matched building cost and value");
+            Check(!em.HasComponent<Game.Tools.Warning>(tempBld) && !em.HasComponent<Game.Tools.Error>(tempBld),
+                "scenario 89: the isolated undo building is eligible for promotion");
             Check(em.HasComponent<Game.Common.Deleted>(undoCarrier) && !em.HasComponent<Game.Common.Updated>(undoCarrier),
                 "scenario 89: Frame F+1 marks UndoRestoreCarrier Deleted and strips Updated safely");
 
-            // PostTool on Frame F+1 wipes any cursor tool CreationDefinition emitted during Frame F+1
+            Entity foreignDefF1 = em.Make(59232);
+            em.AddComponentData(foreignDefF1, new Game.Tools.CreationDefinition { m_Flags = Game.Tools.CreationFlags.Delete });
             guardSys.UpdateForTest();
-            Check(!em.Exists(foreignDefF1),
-                "scenario 89: PostTool UndoTempGuardSystem strips foreign Frame F+1 CreationDefinition");
+            Check(em.Exists(foreignDefF1), "scenario 89: a new cursor preview must survive PostTool");
 
             // ConnectionRefreshCoordinator: healthy Temp-applied building incurs ZERO Stage 2 Updated churn
             var refresh = new ConnectionRefreshCoordinator(world);

@@ -126,7 +126,7 @@ internal static partial class HarnessProgram
         Run("scenario 86 (UndoTrackRelocate and UndoTrackAreaDistrict toggles isolate capture)", ScenarioRelocateAndDistrictTrackToggles);
         Run("scenario 87 (Consecutive undo resets heal attempts, Stage 1 skips internal LocalConnect nodes, Stage 2/3A refreshes SubAreas & purges ConnectedEdges)", ScenarioConsecutiveUndoRefreshAndSubAreaHeal);
         Run("scenario 88 (Whole-building Temp mode emits 1 building per 2-frame cycle without Permanent/Deleted and isolates mixed road+building batches)", ScenarioWholeBuildingTempApplySingleAndConsecutive);
-        Run("scenario 89 (UndoReplaySystem + UndoTempGuardSystem zero Cost/Value, strip Warning/Error, guard foreign cursor defs, trigger ApplyMode.Apply, and skip healthy Stage 2 churn)", ScenarioTempBuildingApplyLifecycleAndGuard);
+        Run("scenario 89 (UndoReplaySystem applies an isolated building, preserves foreign definitions and skips healthy Stage 2 churn)", ScenarioTempBuildingApplyLifecycleAndGuard);
         Run("scenario 90 (Transport Route Create/Modify/Delete Undo -> Redo round-trip via Temp -> ApplyRoutesSystem with closing loop & color)", ScenarioRouteCreateModifyDeleteUndoRedo);
         Run("scenario 91 (Transport Route demolished stop graceful degradation, conflict guard, and UndoTrackRoutes toggle)", ScenarioRouteDemolishedStopDegradationAndToggle);
         Run("scenario 92 (History ActionBounds aggregation, Camera Jump gameplay-only focus, and zero-cost Preview Overlay toggle)", ScenarioHistoryBoundsCameraJumpAndZeroCostOverlay);
