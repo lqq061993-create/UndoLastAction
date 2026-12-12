@@ -4,6 +4,7 @@ import { bindValue, trigger, useValue } from "cs2/api";
 const GROUP = "undolastaction";
 
 export const canUse$ = bindValue<boolean>(GROUP, "canUse", false);
+export const whiteGlass$ = bindValue<boolean>(GROUP, "whiteGlass", true);
 export const optUndoFx$ = bindValue<boolean>(GROUP, "optUndoFx", false);
 export const compatCanUndo$ = bindValue<boolean>(GROUP, "compatCanUndo", true);
 export const undoBusy$ = bindValue<boolean>(GROUP, "undoBusy", false);

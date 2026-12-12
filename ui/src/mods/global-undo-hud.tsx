@@ -13,6 +13,7 @@ import {
     GlobalUndoHistoryEntry,
     hoverHistoryStep,
     optUndoFx$,
+    whiteGlass$,
     redoLastAction,
     setGlobalUndoPanelOpen,
     setInputBlocked,
@@ -168,6 +169,8 @@ function formatRelativeTime(
 
 export function GlobalUndoTopButton(): JSX.Element | null {
     const canUse = useValue(canUse$);
+    const whiteGlass = useValue(whiteGlass$);
+    const theme = whiteGlass ? styles.whiteGlass : "";
     const undo = useUndoState();
     const globalUndo = useGlobalUndoState();
     const { translate } = useLocalization();
@@ -216,7 +219,7 @@ export function GlobalUndoTopButton(): JSX.Element | null {
     };
 
     return (
-        <div className={styles.topBtnWrap} onMouseDownCapture={suppressRightClick} onMouseUpCapture={suppressRightClick}
+        <div className={`${styles.topBtnWrap} ${theme}`} onMouseDownCapture={suppressRightClick} onMouseUpCapture={suppressRightClick}
             onContextMenu={handleContextMenu}>
             <Tooltip tooltip={renderRichTooltip(tooltipTitle, tooltipDesc)} delayTime={0}>
                 <Button
@@ -241,6 +244,8 @@ export function GlobalUndoTopButton(): JSX.Element | null {
 
 export function GlobalUndoOverlay(): JSX.Element | null {
     const canUse = useValue(canUse$);
+    const whiteGlass = useValue(whiteGlass$);
+    const theme = whiteGlass ? styles.whiteGlass : "";
     const undoFx = useValue(optUndoFx$);
     const undo = useUndoState();
     const globalUndo = useGlobalUndoState();
@@ -445,9 +450,9 @@ export function GlobalUndoOverlay(): JSX.Element | null {
     return (
         <React.Fragment>
             {globalUndo.panelOpen && (
-                <div className={styles.popoverAnchor}>
+                <div className={`${styles.popoverAnchor} ${theme}`}>
                     <div className={styles.popoverCard} onWheel={(event) => event.stopPropagation()}>
-                        <div className={styles.auroraStrip} />
+                        <div className={styles.auroraStrip} aria-hidden="true"><span className={styles.lightRay} /></div>
                         <div className={styles.popoverHeader}>
                             <img className={styles.skyline} src={skyline} alt="" />
                             <div className={styles.popoverTitleRow}>
@@ -541,6 +546,7 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                         restoredCount={undo.restoredCount}
                                         skippedCount={undo.skippedCount}
                                         totalCount={undo.totalCount}
+                                        whiteGlass={whiteGlass}
                                         undoFx={undoFx}
                                         t={t}
                                     />
@@ -560,6 +566,7 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                                     else undoLastDelete();
                                                 }}
                                             >
+                                                <span className={styles.buttonRay} aria-hidden="true" />
                                                 <img src={UNDO_ICON} className={styles.actionBtnIcon} alt="" />
                                                 <span>{t("UndoLastAction.UndoResumeBtn", "Resume")}</span>
                                             </Button>
@@ -589,6 +596,7 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                                     }
                                                 }}
                                             >
+                                                <span className={styles.buttonRay} aria-hidden="true" />
                                                 <img src={UNDO_ICON} className={styles.actionBtnIcon} alt="" />
                                                 <span>
                                                     {t("UndoLastAction.GlobalUndoBtn", "Undo Last")}
@@ -828,6 +836,16 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                         </div>
 
                         <div className={styles.popoverFooter}>
+                            <div className={styles.themePicker} role="group" aria-label={isZh ? "界面风格" : "Theme"}>
+                                {[true, false].map(light => (
+                                    <Button key={String(light)} variant="flat" focusKey={focusDisabledKey}
+                                        selected={light === whiteGlass} aria-pressed={light === whiteGlass}
+                                        className={light === whiteGlass ? styles.themeSelected : styles.themeChoice}
+                                        onSelect={() => { if (light !== whiteGlass) setOption("whiteGlass", light); }}>
+                                        {light ? (isZh ? "白玻璃" : "Frost") : (isZh ? "琉璃" : "Prism")}
+                                    </Button>
+                                ))}
+                            </div>
                             <span className={styles.hotkeyHintFooter}>
                                 {isZh ? "右键顶部图标快速撤回" : "Right-click top icon to undo"}
                             </span>
@@ -841,7 +859,7 @@ export function GlobalUndoOverlay(): JSX.Element | null {
             )}
 
             {showCompactToast && (
-                <div className={styles.toastHost}>
+                <div className={`${styles.toastHost} ${theme}`}>
                     <div className={styles.toastPill}>
                         <img src={GLOW_ICON} className={styles.toastIcon} alt="" />
                         <span className={styles.toastPrefix}>
@@ -862,9 +880,9 @@ export function GlobalUndoOverlay(): JSX.Element | null {
             )}
 
             {showStandaloneFloating && (
-                <div className={styles.floatingHost}>
+                <div className={`${styles.floatingHost} ${theme}`}>
                     <div className={styles.floatingCard}>
-                        <div className={styles.auroraStrip} />
+                        <div className={styles.auroraStrip} aria-hidden="true"><span className={styles.lightRay} /></div>
                         <div className={styles.floatingBody}>
                             {undo.inProgress ? (
                                 <React.Fragment>
@@ -884,6 +902,7 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                         restoredCount={undo.restoredCount}
                                         skippedCount={undo.skippedCount}
                                         totalCount={undo.totalCount}
+                                        whiteGlass={whiteGlass}
                                         undoFx={undoFx}
                                         t={t}
                                     />
@@ -908,6 +927,7 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                                 else undoLastDelete();
                                             }}
                                         >
+                                            <span className={styles.buttonRay} aria-hidden="true" />
                                             <img src={UNDO_ICON} className={styles.actionBtnIcon} alt="" />
                                             <span>{t("UndoLastAction.UndoResumeBtn", "Resume")}</span>
                                         </Button>

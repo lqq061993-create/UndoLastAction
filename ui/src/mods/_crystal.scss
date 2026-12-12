@@ -1,0 +1,73 @@
+// Translucent enamel, with a solid tint behind labels even on bright terrain.
+// The highlights are decorative children, never mouse targets.
+@mixin pane {
+    background-color: rgba(23, 31, 91, .83);
+    background-image: linear-gradient(148deg,
+        rgba(34, 209, 255, .36) 0%, rgba(47, 125, 248, .22) 23%,
+        rgba(47, 49, 159, .21) 50%, rgba(146, 76, 245, .30) 81%,
+        rgba(40, 149, 255, .30) 100%);
+    border-width: 1rem;
+    border-style: solid;
+    border-color: rgba(165, 203, 255, .78);
+    border-top-color: #d5ffff;
+    border-left-color: #83edff;
+    border-bottom-color: #c99eff;
+    border-radius: 14rem;
+    box-shadow: 0 9rem 23rem rgba(7, 10, 53, .46), 0 0 12rem rgba(66, 178, 255, .24),
+        inset 0 0 12rem rgba(132, 177, 255, .18);
+}
+@mixin crown {
+    background-color: rgba(52, 89, 209, .46);
+    background-image: linear-gradient(117deg,
+        rgba(38, 239, 255, .52) 0%, rgba(37, 149, 255, .34) 17%,
+        rgba(104, 195, 255, .44) 29%, rgba(126, 208, 255, .13) 29.5%,
+        rgba(105, 89, 255, .50) 60%, rgba(223, 115, 255, .54) 88%,
+        rgba(109, 155, 255, .44) 100%);
+    box-shadow: inset 0 1rem 0 rgba(240, 255, 255, .46),
+        inset 0 -1rem 0 rgba(180, 236, 255, .33);
+}
+@mixin facet {
+    background-image: linear-gradient(165deg,
+        rgba(227, 254, 255, .26) 0%, rgba(188, 219, 255, .08) 40%,
+        rgba(100, 154, 255, .03) 41%, rgba(134, 96, 255, .16) 100%);
+    box-shadow: inset 0 1rem 0 rgba(233, 251, 255, .20);
+}
+@mixin lit {
+    background-color: #166cc1;
+    background-image: linear-gradient(121deg, rgba(8, 236, 229, .67) 0%,
+        rgba(20, 158, 248, .56) 26%, rgba(69, 77, 255, .59) 70%,
+        rgba(178, 83, 255, .76) 100%);
+    border-color: #8deeff;
+    border-top-color: #e0fcff;
+    box-shadow: inset 0 2rem 4rem rgba(219, 253, 255, .33),
+        inset 0 -2rem 5rem rgba(63, 14, 174, .29), 0 2rem 8rem rgba(26, 152, 255, .30);
+    color: #ffffff;
+}
+@mixin rail {
+    position: relative;
+    overflow: hidden;
+    height: 3rem;
+    flex-shrink: 0;
+    pointer-events: none;
+    background-color: #63edff;
+    background-image: linear-gradient(90deg, #45ffd9 0%, #b4fffe 18%, #25cfff 36%,
+        #8489ff 55%, #ff94fb 77%, #ffd4fa 89%, #68e6ff 100%);
+}
+@mixin shine {
+    display: block;
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 35%;
+    pointer-events: none;
+    background-image: linear-gradient(112deg, rgba(255, 255, 255, 0) 6%,
+        rgba(198, 251, 255, .20) 37%, rgba(255, 255, 255, .66) 47%,
+        rgba(251, 252, 255, .21) 57%, rgba(255, 255, 255, 0) 94%);
+    transform: translateX(-110%);
+    transition: transform 0s;
+}
+@mixin sweep {
+    transform: translateX(300%);
+    transition: transform 660ms ease-out;
+}

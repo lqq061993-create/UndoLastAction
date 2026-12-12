@@ -9,6 +9,7 @@ export function UndoProgressBanner(props: {
     skippedCount: number;
     totalCount: number;
     undoFx: boolean;
+    whiteGlass: boolean;
     t: (id: string, fallback: string) => string;
 }): JSX.Element {
     const { restoredCount, skippedCount, totalCount, undoFx, t } = props;
@@ -16,7 +17,7 @@ export function UndoProgressBanner(props: {
     const pct = totalCount > 0 ? Math.min(100, Math.max(0, Math.round((processedCount / totalCount) * 100))) : 0;
 
     return (
-        <div className={styles.undoProgressBox}>
+        <div className={`${styles.undoProgressBox} ${props.whiteGlass ? styles.frostProgress : ""}`}>
             <div className={styles.undoProgressTop}>
                 <div className={styles.summaryLeft}>
                     <span className={styles.undoProgressLabel}>

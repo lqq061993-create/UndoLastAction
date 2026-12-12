@@ -10,6 +10,7 @@ namespace UndoLastAction
         private bool m_WasAvailable;
         private ValueBinding<bool> m_CanUseBinding;
         private ValueBinding<bool> m_OptUndoFxBinding;
+        private ValueBinding<bool> m_WhiteGlass;
         private ValueBinding<bool> m_CompatCanUndoBinding;
         private ValueBinding<bool> m_UndoBusyBinding;
         private ValueBinding<string> m_UndoNoticeBinding;
@@ -86,6 +87,7 @@ namespace UndoLastAction
         {
             base.OnCreate();
             AddBinding(m_CanUseBinding = new ValueBinding<bool>(Group, "canUse", false));
+            AddBinding(m_WhiteGlass = new ValueBinding<bool>(Group, "whiteGlass", Mod.Settings?.UseWhiteGlass ?? true));
             AddBinding(m_OptUndoFxBinding = new ValueBinding<bool>(Group, "optUndoFx", false));
             AddBinding(m_CompatCanUndoBinding = new ValueBinding<bool>(Group, "compatCanUndo", false));
             AddBinding(m_UndoBusyBinding = new ValueBinding<bool>(Group, "undoBusy", false));
@@ -220,6 +222,7 @@ namespace UndoLastAction
             int undoNotCaptured = undoUi.NotCapturedCount;
             int undoHistoryDepth = undoUi.HistoryDepth;
             bool undoZeroMatch = undoUi.ZeroMatch;
+            m_WhiteGlass.Update(Mod.Settings?.UseWhiteGlass ?? true);
             m_OptUndoFxBinding.Update(canUse && Mod.Settings?.EnableUndoProgressFx == true);
             m_CompatCanUndoBinding.Update(canUse && Compatibility.CanReplay);
             m_UndoIncludeBuildingsBinding.Update((undoMaskUi & UndoAssetMask.Buildings) != 0);
@@ -321,6 +324,7 @@ namespace UndoLastAction
             if (settings == null || Mod.Replay?.CanUse != true) return;
             switch (key)
             {
+                case "whiteGlass": settings.UseWhiteGlass = value; break;
                 case "enableUndoProgressFx": settings.EnableUndoProgressFx = value; break;
                 case "globalUndoEnabled": settings.EnableGlobalUndo = value; break;
                 case "enableRedo": settings.EnableRedo = value; break;

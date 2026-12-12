@@ -1,15 +1,17 @@
-// Small, scoped HUD controls. Use the game's rem scale and explicit flex directions.
-$base: #101e2d;
-$face: #192d3e;
-$raised: #243c50;
-$line: rgba(157, 202, 224, .19);
-$ink: #f0f8ff;
-$text: #c0d6e6;
-$muted: #9bb5c9;
-$mint: #77e6d3;
-$teal: #173f48;
-$red: #ffaca6;
-$amber: #ffcd85;
+@use "crystal";
+@use "frost";
+
+$base: #212e78;
+$face: rgba(46, 72, 151, .54);
+$raised: #4159bf;
+$line: rgba(164, 213, 255, .36);
+$ink: #ffffff;
+$text: #f2f7ff;
+$muted: #d1e4ff;
+$mint: #89ffed;
+$teal: #086e95;
+$red: #ffceeb;
+$amber: #ffde93;
 @mixin row {
     display: flex; flex-direction: row; align-items: center; min-width: 0;
 }
@@ -26,14 +28,12 @@ $amber: #ffcd85;
     border-width: 0; padding: 0; border-radius: 6rem; color: $text;
     font-size: 12rem; font-weight: 600;
     transition: background-color 120ms ease-out, color 120ms ease-out, border-color 120ms ease-out;
-    &:hover { background-color: #315166; color: #ffffff; }
-    &:active { background-color: #245462; }
+    &:hover { background-color: #496bda; color: #ffffff; }
+    &:active { background-color: #324197; }
 }
 @mixin card {
-    @include column; @include edge(rgba(140, 204, 222, .34));
+    @include column; @include crystal.pane;
     box-sizing: border-box; overflow: hidden; color: $ink;
-    border-radius: 12rem; background-color: rgba(15, 30, 44, .98);
-    box-shadow: 0 8rem 24rem rgba(3, 12, 23, .46);
 }
 @mixin truncate {
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -41,21 +41,21 @@ $amber: #ffcd85;
 .topBtnWrap { @include row; position: relative; }
 .topBtn, .topBtnActive, .topBtnYielding {
     position: relative; box-sizing: border-box; cursor: pointer;
-    @include edge(#4d879b);
-    background-color: #193c50; background-image: none;
+    @include edge(#8cc7ff);
+    @include crystal.lit;
     transition: background-color 120ms ease-out;
-    &:hover { background-color: #286175; }
+    &:hover { background-color: #399fe8; }
 }
 .topBtnActive, .topBtnActive:global(.selected) {
-    background-color: #117b7c; border-color: $mint;
+    background-color: #6578ff; border-color: $mint;
     box-shadow: 0 0 8rem rgba(80, 218, 205, .26);
 }
-.topBtnYielding { background-color: #704826; border-color: $amber; }
+.topBtnYielding { background-color: #8a4171; border-color: $amber; }
 .topBtnBadge, .topBtnBadgeBusy, .topBtnBadgePaused {
-    @include row; @include edge(#132539);
+    @include row; @include edge(#173176);
     justify-content: center; pointer-events: none; position: absolute; top: -5rem; right: -5rem;
     min-width: 17rem; height: 16rem; padding: 0 4rem; border-radius: 9rem;
-    color: #102938; font-size: 10rem; font-weight: 700; background-color: $mint;
+    color: #122053; font-size: 10rem; font-weight: 700; background-color: $mint;
 }
 .topBtnBadgeBusy { right: -9rem; background-color: #99d9ff; }
 .topBtnBadgePaused { background-color: $amber; }
@@ -64,30 +64,33 @@ $amber: #ffcd85;
     max-width: 93vw; z-index: 42; pointer-events: auto;
 }
 .popoverCard { @include card; max-height: 80vh; }
-.auroraStrip {
-    height: 2rem; flex-shrink: 0; background-color: $mint;
-    background-image: linear-gradient(90deg, #53d8be 0%, #7ee2dc 36%, #4488bc 100%);
-}
+.auroraStrip { @include crystal.rail; }
+.lightRay, .buttonRay { @include crystal.shine; }
+.buttonRay { opacity: .54; }
+.popoverCard:hover .lightRay, .floatingCard:hover .lightRay,
+.primaryUndoBtn:hover .buttonRay { @include crystal.sweep; }
+.primaryUndoBtnDisabled .buttonRay { display: none; }
 .popoverHeader {
     @include row; position: relative; flex-shrink: 0; justify-content: space-between;
-    padding: 11rem 13rem; background-color: $face;
-    background-image: linear-gradient(110deg, #1c3949 0%, #172d40 100%);
+    padding: 11rem 13rem; @include crystal.crown;
 }
 .skyline { position: absolute; bottom: 0; right: 30rem; width: 135rem; height: 46rem; pointer-events: none; }
 .popoverTitleRow { @include row; position: relative; }
 .headerMedallion {
     @include row; justify-content: center; width: 30rem; height: 30rem;
-    background-color: #18787e; border-radius: 9rem; margin-right: 9rem;
+    @include edge; @include crystal.lit;
+    background-image: linear-gradient(150deg, #6efffd 0%, #13a6f9 35%, #5150ec 74%, #f894ff 100%);
+    border-radius: 10rem; margin-right: 9rem;
 }
 .popoverTitleIcon { width: 21rem; height: 21rem; }
 .popoverTitleText { font-size: 16rem; font-weight: 700; }
 .popoverCountPill {
     margin-left: 8rem; padding: 2rem 7rem; border-radius: 10rem;
-    background-color: #284e5d; font-size: 11rem; font-weight: 700; color: $mint;
+    background-color: rgba(22, 35, 129, .72); @include edge(#83efff); font-size: 11rem; font-weight: 700; color: $mint;
 }
 .popoverCloseBtn {
     @include button; position: relative; width: 25rem; height: 25rem;
-    font-size: 18rem; background-color: rgba(9, 23, 37, .5);
+    font-size: 18rem; background-color: rgba(46, 34, 132, .62); @include edge(rgba(255, 224, 255, .67));
 }
 .popoverBody, .floatingBody {
     @include column; padding: 12rem; min-height: 0; overflow-y: auto;
@@ -95,10 +98,10 @@ $amber: #ffcd85;
 }
 .warnBanner, .infoBanner, .jumpConfirmRow {
     @include row; flex-wrap: wrap; padding: 8rem 10rem; font-size: 12rem;
-    border-radius: 7rem; color: $amber; background-color: #41352a;
+    border-radius: 7rem; color: $amber; background-color: #5c3357;
     margin-bottom: 9rem; justify-content: space-between;
 }
-.infoBanner { background-color: #183948; color: #bcf4f0; }
+.infoBanner { background-color: #194688; color: #c1fcff; }
 .bannerTextCol { @include column; flex: 1 1 196rem; align-items: flex-start; }
 .bannerMainText { font-size: 13rem; font-weight: 600; }
 .actionRow {
@@ -108,18 +111,19 @@ $amber: #ffcd85;
 }
 .primaryUndoBtn, .primaryUndoBtnDisabled, .secondaryBtn, .secondaryBtnDisabled, .dangerBtn {
     @include button; min-height: 33rem; padding: 5rem 12rem; background-color: $raised;
+    @include edge; @include crystal.facet;
 }
-.primaryUndoBtn, .primaryUndoBtnDisabled { flex: 1 1 110rem; font-size: 13rem; }
+.primaryUndoBtn, .primaryUndoBtnDisabled { position: relative; overflow: hidden; flex: 1 1 110rem; font-size: 13rem; }
 .primaryUndoBtn {
-    background-color: #127473; color: #ffffff; @include edge(#319f98);
-    &:hover { background-color: #178582; border-color: $mint; }
-    &:active { background-color: #116767; }
+    @include crystal.lit;
+    &:hover { background-color: #3286ef; border-color: #c3ffff; }
+    &:active { background-color: #243dba; }
 }
 .primaryUndoBtnDisabled, .secondaryBtnDisabled {
-    &, &:hover { background-color: $face; color: #829aae; cursor: default; }
+    &, &:hover { background-image: none; background-color: rgba(24, 36, 91, .59); color: #a9bce3; cursor: default; }
 }
 .actionBtnIcon { width: 16rem; height: 16rem; margin-right: 6rem; }
-.dangerBtn { color: $red; background-color: #522f3a; &:hover { background-color: #753b44; } }
+.dangerBtn { color: $red; background-color: #922e62; &:hover { background-color: #be386b; } }
 .historyListWrap { margin: 11rem 0; }
 .historyList { @include column; max-height: 246rem; overflow-y: auto; }
 .historyEmpty { @include column; align-items: center; padding: 17rem 6rem; }
@@ -131,14 +135,18 @@ $amber: #ffcd85;
 .emptyTitleText { font-size: 14rem; font-weight: 600; }
 .emptySubText { font-size: 12rem; color: $muted; margin-top: 5rem; text-align: center; }
 .historyRow, .historyRowTop {
-    @include column; @include edge(transparent);
-    flex-shrink: 0; border-radius: 7rem; padding: 6rem 7rem; margin-bottom: 3rem;
+    @include column; @include edge(rgba(182, 202, 255, .25));
+    flex-shrink: 0; border-radius: 9rem; padding: 6rem 7rem; margin-bottom: 3rem;
+    background-image: linear-gradient(115deg, rgba(104, 223, 255, .28) 0%, rgba(120, 164, 255, .11) 43%, rgba(166, 138, 255, .20) 100%);
+    box-shadow: inset 0 1rem 0 rgba(204, 228, 255, .14);
     background-color: $face; transition: background-color 120ms ease-out;
-    &:hover { background-color: $raised; border-color: #437089; }
+    &:hover { background-color: $raised; border-color: #99e8ff; }
 }
 .historyRowTop {
-    background-color: #153740; border-color: #2d6469;
-    &:hover { background-color: #1d4951; border-color: #439893; }
+    background-color: rgba(18, 106, 166, .8); border-color: #5efbff;
+    background-image: linear-gradient(110deg, rgba(37, 247, 229, .38) 0%, rgba(0, 143, 237, .16) 40%, rgba(126, 89, 255, .56) 100%);
+    box-shadow: inset 0 1rem 4rem rgba(199, 255, 255, .35), inset 3rem 0 0 #91fff3;
+    &:hover { background-color: #198aba; border-color: #ccffff; }
 }
 .historyRowMain { @include row; justify-content: space-between; }
 .historyLeft { @include row; flex: 1 1 0; }
@@ -146,13 +154,20 @@ $amber: #ffcd85;
     flex-shrink: 0; width: 44rem; text-align: center; color: $muted;
     padding: 3rem 0; margin-right: 8rem; font-size: 11rem; font-weight: 600;
 }
-.historyIndexTagTop { color: $mint; background-color: #215459; border-radius: 5rem; }
+.historyIndexTag {
+    color: #c1f6ff;
+    background-color: rgba(29, 39, 127, .42);
+    border-radius: 6rem;
+    box-shadow: inset 0 1rem 2rem rgba(91, 188, 255, .35);
+}
+.historyIndexTagTop { color: #10255c; background-color: #6bffed; border-radius: 5rem;
+    background-image: linear-gradient(155deg, #deffff 0%, #61ffde 60%, #74dfff 100%); }
 .historyInfo { @include column; flex: 1 1 0; }
 .historyKindText { @include truncate; font-size: 13rem; font-weight: 600; }
-.historyMetaText { @include truncate; color: $muted; margin-top: 1rem; font-size: 11rem; }
+.historyMetaText { @include truncate; color: #e0eeff; margin-top: 1rem; font-size: 11rem; }
 .historyRightGroup, .jumpConfirmBtns { @include row; flex-shrink: 0; }
 .historyRight { font-size: 11rem; color: $muted; margin: 0 3rem; }
-.historyJumpBtn, .historyFocusBtn { @include button; background-color: #102636; margin-left: 5rem; width: 25rem; height: 25rem; }
+.historyJumpBtn, .historyFocusBtn { @include button; background-color: rgba(22, 36, 116, .62); @include edge; margin-left: 5rem; width: 25rem; height: 25rem; }
 .rowIcon, .trackingStarIcon { width: 16rem; height: 16rem; }
 .jumpConfirmRow { margin: 6rem 0 0; }
 .jumpConfirmText { font-weight: 600; }
@@ -169,19 +184,25 @@ $amber: #ffcd85;
 .trackingRightGroup { @include row; flex-wrap: wrap; margin-left: auto; }
 .masterToggleOn, .masterToggleOff, .toggleChipOn, .toggleChipOff {
     @include button; @include edge($line);
-    background-color: $face; font-size: 11rem; font-weight: 500; color: $muted;
+    background-color: rgba(23, 29, 87, .6); font-size: 11rem; font-weight: 500; color: #b9c9ee;
 }
 .masterToggleOn, .masterToggleOff { padding: 3rem 6rem; margin-left: 3rem; min-height: 24rem; }
-.masterToggleOn, .toggleChipOn { background-color: #183943; border-color: #2c6067; color: #c1efe9; }
+.masterToggleOn, .toggleChipOn {
+    background-color: #364ec3; border-color: #86abff; border-top-color: #a8e2ff;
+    color: #f4fdff; @include crystal.facet;
+    &:hover { background-color: #3b66d6; border-color: #80fffa; }
+}
+.masterToggleOn { background-color: #186aaa; border-color: #58dfeb; }
 .chipRow { @include row; flex-wrap: wrap; justify-content: space-between; padding-top: 4rem; }
 .toggleChipOn, .toggleChipOff {
     width: 32.4%; min-height: 25rem; margin-top: 5rem; padding: 3rem 1rem;
 }
 .chipDotOn, .chipDotOff { width: 5rem; height: 5rem; border-radius: 3rem; background-color: $mint; margin-right: 5rem; }
-.chipDotOff { background-color: #698394; }
+.chipDotOn { box-shadow: 0 0 5rem #25fbdc; }
+.chipDotOff { background-color: #768abc; }
 .popoverFooter {
-    @include row; flex-shrink: 0; justify-content: space-between; padding: 8rem 13rem;
-    background-color: #0c1926;
+    @include row; flex-wrap: wrap; flex-shrink: 0; justify-content: space-between; padding: 8rem 13rem;
+    background-color: rgba(28, 30, 104, .55);
 }
 .hotkeyHintFooter { color: $muted; font-size: 11rem; }
 .keyCluster { @include row; }
@@ -197,10 +218,72 @@ $amber: #ffcd85;
 .dismissSmallBtn { flex-shrink: 0; }
 .popoverProgressWrap { margin-bottom: 9rem; }
 .toastPill {
-    @include row; @include edge(#377279); padding: 7rem 13rem; border-radius: 9rem;
+    @include row; @include edge(#83efff); @include crystal.facet; padding: 7rem 13rem; border-radius: 9rem;
     background-color: $base; box-shadow: 0 4rem 12rem rgba(0, 0, 0, .32);
 }
 .toastIcon, .titleSparkle { width: 15rem; height: 15rem; margin-right: 6rem; }
 .toastPrefix { font-size: 12rem; color: $mint; font-weight: 700; margin-right: 6rem; }
 .toastText { @include truncate; max-width: 315rem; font-size: 12rem; color: $ink; }
 .toastSkipTag { font-size: 11rem; color: $amber; margin-left: 6rem; }
+
+.themePicker { @include row; @include edge; padding: 2rem; border-radius: 7rem; background-color: rgba(20, 28, 99, .46); }
+.themeChoice, .themeSelected { @include button; padding: 3rem 6rem; font-size: 11rem; border-radius: 5rem; }
+.themeChoice { background-color: transparent; }
+.themeSelected { color: #fff; background-color: #4568d6; }
+.whiteGlass {
+    .auroraStrip, .skyline, .buttonRay, .trackingStarIcon, .titleSparkle, .toastIcon { display: none; }
+    .popoverCard, .floatingCard, .toastPill { @include frost.pane; }
+    .popoverHeader, .popoverFooter {
+        @include frost.plain;
+        background-color: rgba(255,255,255,.40);
+        padding: 8rem 12rem;
+    }
+    .popoverCloseBtn, .trackingTitleGroup, .themeChoice {
+        border-color: transparent;
+        @include frost.plain; background-color: transparent; color: frost.$slate;
+        &:hover { color: frost.$blue; background-color: frost.$wash; }
+    }
+    .headerMedallion, .emptyStarRing, .topBtn, .topBtnActive { @include frost.primary; }
+    .headerMedallion { width: 26rem; height: 26rem; border-radius: 8rem; }
+    .popoverTitleIcon { width: 18rem; height: 18rem; }
+    .popoverCountPill, .topBtnBadge, .topBtnBadgeBusy { @include frost.selected; }
+    .popoverTitleText, .trackingLabel, .historyKindText { color: frost.$ink; }
+    .historyMetaText, .historyRight, .emptySubText, .hotkeyHintFooter, .floatingSub { color: frost.$slate; }
+    .toastPrefix, .foldIndicator { color: frost.$blue; }
+    .toastSkipTag { color: #854216; }
+    .themePicker, .keycapPill { @include frost.neutral; }
+    .themeSelected, .primaryUndoBtn { @include frost.primary; }
+    .secondaryBtn, .dismissSmallBtn, .jumpConfirmCancelBtn, .masterToggleOff, .toggleChipOff {
+        @include frost.neutral;
+        &:hover { @include frost.selected; }
+    }
+    .primaryUndoBtnDisabled, .secondaryBtnDisabled {
+        &, &:hover { @include frost.neutral; opacity: .68; }
+    }
+    .primaryUndoBtnDisabled .actionBtnIcon { display: none; }
+    .dangerBtn { @include frost.plain; color: #b02a41; background-color: #ffe7ec; }
+    .historyRow, .historyRowTop {
+        @include frost.plain; background-color: rgba(255,255,255,.44); border-color: transparent;
+        &:hover { border-color: #8abdf1; background-color: #f3faff; }
+    }
+    .historyRowTop { @include frost.selected; }
+    .historyIndexTag, .historyIndexTagTop {
+        @include frost.plain; color: frost.$slate; background-color: transparent;
+    }
+    .historyIndexTagTop { color: frost.$blue; }
+    .historyJumpBtn, .historyFocusBtn {
+        @include frost.plain;
+        background-color: #58738e; border-color: transparent;
+        &:hover { background-color: frost.$blue; }
+    }
+    .trackingSection { border-top-color: frost.$hairline; }
+    .masterToggleOn, .toggleChipOn {
+        @include frost.selected;
+        border-color: transparent;
+        &:hover { border-color: frost.$blue; }
+    }
+    .chipDotOn { box-shadow: none; background-color: frost.$blue; }
+    .chipDotOff { background-color: #8c9cac; }
+    .infoBanner, .batchProgressPill { @include frost.selected; }
+    .warnBanner, .jumpConfirmRow { @include frost.warning; }
+}

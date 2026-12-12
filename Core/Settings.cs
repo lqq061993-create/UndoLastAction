@@ -136,6 +136,9 @@ namespace UndoLastAction
         [SettingsUISection(TabGeneral, GroupGlobalUndo)]
         public bool EnableUndoProgressFx { get; set; }
 
+        [SettingsUIHidden]
+        public bool UseWhiteGlass { get; set; } = true;
+
         [SettingsUISection(TabGeneral, GroupGlobalUndo)]
         [SettingsUIButton]
         [SettingsUIConfirmation]
@@ -169,6 +172,7 @@ namespace UndoLastAction
             EnableHistoryPreviewOverlay = false;
             MaxUndoHistorySteps = GlobalUndoPolicy.DefaultHistoryDepth;
             EnableUndoProgressFx = false;
+            UseWhiteGlass = true;
             UndoBuildings = UndoNetworks = UndoAreas = UndoTrees = UndoProps = UndoDecals = true;
         }
 

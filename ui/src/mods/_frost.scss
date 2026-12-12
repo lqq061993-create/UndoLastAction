@@ -1,0 +1,44 @@
+// Frost uses lightly tinted white surfaces, with ink text on bright or dark terrain.
+$ink: #162d45;
+$slate: #435c73;
+$blue: #1264c5;
+$hairline: rgba(42, 81, 121, .16);
+$paper: rgba(255, 255, 255, .62);
+$wash: rgba(218, 236, 255, .90);
+
+@mixin plain {
+    background-image: none;
+    box-shadow: none;
+}
+@mixin pane {
+    color: $ink;
+    background-color: rgba(242, 248, 255, .77);
+    background-image: linear-gradient(136deg, rgba(255, 255, 255, .49), rgba(240, 250, 255, .14));
+    border-color: rgba(255, 255, 255, .91);
+    box-shadow: 0 6rem 22rem rgba(17, 38, 64, .20), inset 0 1rem 1rem #ffffff;
+}
+@mixin neutral {
+    @include plain;
+    border-color: $hairline;
+    background-color: $paper;
+    color: $slate;
+}
+@mixin selected {
+    @include plain;
+    border-color: rgba(35, 115, 202, .21);
+    background-color: $wash;
+    color: #0b56a5;
+}
+@mixin primary {
+    @include plain;
+    background-color: $blue;
+    color: #ffffff;
+    border-color: $blue;
+    &:hover { background-color: #0c53af; border-color: #0c53af; }
+}
+@mixin warning {
+    @include plain;
+    background-color: #fff2d8;
+    border-color: #e7b865;
+    color: #874510;
+}
