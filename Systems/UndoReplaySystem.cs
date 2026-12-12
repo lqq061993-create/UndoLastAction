@@ -31,6 +31,9 @@ namespace UndoLastAction
         private EntityQuery m_ForeignDefinitions;
         private ToolBaseSystem m_EmitTool;
         private bool m_TempConflict;
+        private bool m_BuildingPreview;
+        private int m_RouteRetryDelay;
+        internal bool WaitingForRoutePreview { get; private set; }
         private ConnectionRefreshCoordinator m_Refresh;
         private OrphanCarrierCleanup m_Cleanup;
         private BulkDeleteCaptureHost m_BulkCapture;
@@ -75,8 +78,9 @@ namespace UndoLastAction
             m_TempCyclePendingApply || m_TempEmitFrame == UnityEngine.Time.frameCount ||
             m_TempApplyFrame == UnityEngine.Time.frameCount ||
             (m_Refresh?.HasPending ?? false) || (m_Cleanup?.HasPending ?? false) || m_LastWriteFrame == UnityEngine.Time.frameCount;
-        internal bool CanStart => !HasActiveBatchUndo && CanStartStep;
-        private bool CanStartStep => CanUse && Compatibility.CanReplay && !YieldsToTool &&
+        // Yield new shortcuts to external tools, without discarding a previously confirmed jump.
+        internal bool CanStart => !HasActiveBatchUndo && !YieldsToTool && CanStartStep;
+        private bool CanStartStep => CanUse && Compatibility.CanReplay &&
             !(m_BulkCapture?.IsSubmitting ?? false) && !History.Remaps.HasPending && !History.IsReplaying &&
             !m_TempCyclePendingApply;
         internal UndoAssetMask SelectedCategories => Mod.Settings?.BuildUndoMask() ?? UndoAssetMask.All;
@@ -143,6 +147,8 @@ namespace UndoLastAction
             m_TempCyclePendingApply = false;
             m_EmitTool = null;
             m_TempConflict = false;
+            WaitingForRoutePreview = false;
+            m_RouteRetryDelay = 0;
             m_TempEmitFrame = -1;
             m_TempApplyFrame = -1;
             m_TempRequireToolRefresh = false;
@@ -214,7 +220,13 @@ namespace UndoLastAction
         internal void Stop()
         {
             ClearBatchUndoQueue();
-            if (m_TempCyclePendingApply) m_TempConflict = true;
+            if (m_TempCyclePendingApply && History.HasActiveUndo)
+            {
+                m_TempConflict = true;
+                RejectPreview();
+            }
+            WaitingForRoutePreview = false;
+            m_RouteRetryDelay = 0;
             if (History.StopActiveUndo(Snapshots))
                 m_Refresh.Schedule(Snapshots, History);
         }
@@ -272,7 +284,7 @@ namespace UndoLastAction
             int frame = UnityEngine.Time.frameCount;
             if (m_TempCyclePendingApply)
             {
-                CompletePendingTempBuildingApply(frame);
+                CompletePendingPreview(frame);
                 return;
             }
 
@@ -318,8 +330,15 @@ namespace UndoLastAction
             {
                 m_LastWriteFrame = frame;
                 ToolBaseSystem activeTool = Tools?.activeTool;
-                if (activeTool?.applyMode == ApplyMode.Apply || Tools.applyMode == ApplyMode.Apply) return;
-                Snapshots.UseTempModeForBuildingUnits = s_ApplyModeSetter != null && activeTool != null;
+                bool applying = activeTool?.applyMode == ApplyMode.Apply || Tools.applyMode == ApplyMode.Apply;
+                bool clearPreview = !applying && !YieldsToTool && s_ApplyModeSetter != null && activeTool != null &&
+                    m_TempEntities.IsEmptyIgnoreFilter && m_ForeignDefinitions.IsEmptyIgnoreFilter;
+                // Routes require native Apply. Buildings can use the existing permanent
+                // emitter and connection repair without taking over the current tool.
+                WaitingForRoutePreview = History.NeedsRoutePreview && (!clearPreview ||
+                    (m_RouteRetryDelay > 0 && History.RouteRetryPending));
+                if (applying || WaitingForRoutePreview) return;
+                Snapshots.UseTempModeForBuildingUnits = clearPreview;
                 Snapshots.EnableSpatialBuildingBatching = Mod.Settings != null && Mod.Settings.EnableSpatialBuildingBatching;
                 var cityConfig = World.GetExistingSystemManaged<Game.City.CityConfigurationSystem>();
                 History.TickReplay(EntityManager, m_Barrier, World.GetExistingSystemManaged<TerrainSystem>(),
@@ -329,7 +348,8 @@ namespace UndoLastAction
                     Snapshots, out bool completed,
                     cityConfig != null && cityConfig.leftHandTraffic,
                     World.GetExistingSystemManaged<Game.UI.NameSystem>());
-                if (Snapshots.ConsumeTempBuildingEmitted() || History.ConsumeTempApplyRequested())
+                m_BuildingPreview = Snapshots.ConsumeTempBuildingEmitted();
+                if (m_BuildingPreview || History.ConsumeTempApplyRequested())
                 {
                     m_TempCyclePendingApply = true;
                     m_TempEmitFrame = frame;
@@ -339,6 +359,7 @@ namespace UndoLastAction
                 }
                 if (completed)
                 {
+                    m_RouteRetryDelay = 0;
                     m_Refresh.Schedule(Snapshots, History);
                     if (m_BatchUndoTotal > 0)
                     {
@@ -385,14 +406,14 @@ namespace UndoLastAction
             if (m_TempCyclePendingApply && !m_ForeignDefinitions.IsEmptyIgnoreFilter) m_TempConflict = true;
         }
 
-        private void CompletePendingTempBuildingApply(int frame)
+        private void CompletePendingPreview(int frame)
         {
             Dependency.Complete();
             m_LastWriteFrame = frame;
             m_TempCyclePendingApply = false;
             m_TempApplyFrame = frame;
             ToolBaseSystem tool = Tools?.activeTool;
-            bool isolated = !m_TempConflict && frame == m_TempEmitFrame + 1 && tool != null &&
+            bool isolated = History.IsReplaying && !m_TempConflict && frame == m_TempEmitFrame + 1 && tool != null &&
                 ReferenceEquals(tool, m_EmitTool) && tool.applyMode != ApplyMode.Apply &&
                 m_ForeignDefinitions.IsEmptyIgnoreFilter && Compatibility.CanReplay;
             m_EmitTool = null;
@@ -421,14 +442,31 @@ namespace UndoLastAction
                         if (EntityManager.HasComponent<Warning>(e)) EntityManager.RemoveComponent<Warning>(e);
                         if (EntityManager.HasComponent<Error>(e)) EntityManager.RemoveComponent<Error>(e);
                     }
+                    if (m_BuildingPreview) Snapshots.FinishBuildingPreview(true);
+                    m_RouteRetryDelay = 0;
                     m_TempRequireToolRefresh = true;
                     return;
                 }
             }
 
-            ClearBatchUndoQueue();
-            History.AbortTempApply(Snapshots, m_TempEmitFrame);
-            StatusLogger.Write($"[State: undo-temp-conflict, Frame: {frame}]");
+            if (History.HasActiveUndo)
+            {
+                RejectPreview();
+                m_TempRequireToolRefresh = true;
+                if (m_BuildingPreview || m_RouteRetryDelay == 4)
+                    StatusLogger.Write($"[State: undo-preview-retry, Frame: {frame}, DirectBuilding: {m_BuildingPreview}]");
+            }
+        }
+
+        private void RejectPreview()
+        {
+            History.Remaps.CancelFrame(m_TempEmitFrame);
+            if (m_BuildingPreview) Snapshots.FinishBuildingPreview(false);
+            else
+            {
+                m_RouteRetryDelay = m_RouteRetryDelay == 0 ? 4 : Math.Min(60, m_RouteRetryDelay * 2);
+                History.RetryRoutePreview(m_RouteRetryDelay);
+            }
         }
 
         private bool OwnsEntirePreview(NativeArray<Entity> carriers, NativeArray<Entity> temps)
@@ -454,6 +492,10 @@ namespace UndoLastAction
                 if (match == Entity.Null || !matched.Add(match)) return false;
                 roots.Add(e);
             }
+
+            // A spatial wave can generate just a subset of the requested buildings.
+            // Never mark a missing building as submitted or create a phantom redo entry.
+            if (roots.Count != (m_BuildingPreview ? Snapshots.PreviewBuildingCount : 1)) return false;
 
             // Some generated driveways have no Owner yet. Require a direct SubNet reference
             // from a verified building AND one exact, owner-qualified course from this frame.
@@ -537,14 +579,23 @@ namespace UndoLastAction
                 if ((temp.m_Flags & TempFlags.Create) == 0 || !EntityManager.HasBuffer<RouteWaypoint>(e)) return false;
                 var expected = EntityManager.GetBuffer<WaypointDefinition>(carrier, true);
                 var actual = EntityManager.GetBuffer<RouteWaypoint>(e, true);
-                if (actual.Length == 0 || actual.Length != expected.Length) return false;
-                for (int i = 0; i < expected.Length; i++)
+                // The generator can consume the closing copy that the emitter appends
+                // to a newly created loop. Accept only that exact duplicate, never a lost stop.
+                if (actual.Length == 0) return false;
+                if (actual.Length != expected.Length)
+                {
+                    if (actual.Length < 2 || expected.Length != actual.Length + 1) return false;
+                    var closing = expected[actual.Length];
+                    if (closing.m_Connection != expected[0].m_Connection ||
+                        closing.m_Original != expected[0].m_Original ||
+                        !closing.m_Position.Equals(expected[0].m_Position)) return false;
+                }
+                for (int i = 0; i < actual.Length; i++)
                 {
                     Entity waypoint = actual[i].m_Waypoint;
-                    if (!EntityManager.HasComponent<Game.Routes.Position>(waypoint) ||
-                        Unity.Mathematics.math.distancesq(expected[i].m_Position,
-                            EntityManager.GetComponentData<Game.Routes.Position>(waypoint).m_Position) > 0.25f)
-                        return false;
+                    if (!EntityManager.HasComponent<Game.Routes.Position>(waypoint)) return false;
+                    var position = EntityManager.GetComponentData<Game.Routes.Position>(waypoint).m_Position;
+                    if (!(Unity.Mathematics.math.distancesq(expected[i].m_Position, position) <= 0.25f)) return false;
                 }
                 return true;
             }

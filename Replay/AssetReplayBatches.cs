@@ -61,6 +61,67 @@ namespace UndoLastAction
             return true;
         }
 
+        // A Temp wave is provisional until the next frame's ownership check succeeds.
+        // Keep only this wave so a conflict never replays earlier permanent batches.
+        private readonly List<UndoBuildingRecord> m_PreviewBuildings = new List<UndoBuildingRecord>();
+        private int m_PreviewRestored, m_PreviewSkipped, m_PreviewRoots;
+        private bool m_RetryBuildings;
+        internal int PreviewBuildingCount => m_PreviewBuildings.Count;
+
+        internal void FinishBuildingPreview(bool applied)
+        {
+            var snap = m_Tracker.ActiveSnapshot;
+            if (applied || snap == null)
+            {
+                m_PreviewBuildings.Clear();
+                return;
+            }
+            snap.RestoredCount -= m_PreviewRestored;
+            snap.SkippedCount -= m_PreviewSkipped;
+            snap.SubmittedBuildings.RemoveRange(snap.SubmittedBuildings.Count - m_PreviewBuildings.Count, m_PreviewBuildings.Count);
+            snap.EmittedRootRecords.RemoveRange(m_PreviewRoots, snap.EmittedRootRecords.Count - m_PreviewRoots);
+            m_RetryBuildings = m_PreviewBuildings.Count != 0;
+            snap.DirectBuildings = true;
+        }
+
+        private void RetryBuildingsDirectly(EntityManager em, EntityCommandBuffer ecb, UndoSnapshot snap, ref PrefabSubNetEnv env)
+        {
+            // A tool may have placed something while its preview was active. Check current
+            // lots without adding our earlier batches to the pre-existing owner index.
+            var occupied = new bool[m_PreviewBuildings.Count];
+            using (var query = em.CreateEntityQuery(ComponentType.ReadOnly<Building>(),
+                ComponentType.ReadOnly<Game.Objects.Transform>(), ComponentType.Exclude<Temp>(), ComponentType.Exclude<Deleted>()))
+            using (var live = query.ToEntityArray(Unity.Collections.Allocator.Temp))
+            {
+                foreach (Entity e in live)
+                {
+                    var pos = em.GetComponentData<Game.Objects.Transform>(e).m_Position;
+                    for (int i = 0; i < occupied.Length; i++)
+                    {
+                        var b = m_PreviewBuildings[i];
+                        float distanceSq = math.distancesq(pos, b.Position);
+                        if (distanceSq <= 0.01f || (distanceSq <= OccupancyPolicy.OverlapRadius * OccupancyPolicy.OverlapRadius &&
+                            em.HasComponent<PrefabRef>(e) && em.GetComponentData<PrefabRef>(e).m_Prefab == b.Prefab))
+                            occupied[i] = true;
+                    }
+                }
+            }
+            for (int i = 0; i < occupied.Length; i++)
+            {
+                var b = m_PreviewBuildings[i];
+                if (occupied[i])
+                {
+                    snap.OccupiedSkippedCount++;
+                    snap.SkippedCount += CountInlineBuildingUnitItems(b);
+                    m_FailedOwners.Add(new OwnerDefinition { m_Prefab = b.Prefab, m_Position = b.Position, m_Rotation = b.Rotation });
+                    continue;
+                }
+                EmitBuildingUnit(em, ecb, snap, b, ref env, false, out _);
+            }
+            m_PreviewBuildings.Clear();
+            m_RetryBuildings = false;
+        }
+
         private UndoOperation? m_WaitingOperation;
         private int m_OwnerWaitStarted = -1;
         private readonly HashSet<OwnerDefinition> m_FailedOwners = new HashSet<OwnerDefinition>();
@@ -119,7 +180,17 @@ namespace UndoLastAction
 
         public bool HasActiveUndo => m_Tracker.HasActiveUndo;
         public bool IsInProgress => m_Tracker.IsInProgress;
-        public SelectiveUndoUiSnapshot GetUiSnapshot(UndoAssetMask mask) => m_Tracker.GetUiSnapshot(mask);
+        public SelectiveUndoUiSnapshot GetUiSnapshot(UndoAssetMask mask)
+        {
+            var ui = m_Tracker.GetUiSnapshot(mask);
+            // A preview can still be rejected. Do not flash 100% before the apply frame.
+            if (ui.HasActiveUndo && !m_RetryBuildings && m_PreviewBuildings.Count > 0)
+            {
+                ui.RestoredCount -= m_PreviewRestored;
+                ui.SkippedCount -= m_PreviewSkipped;
+            }
+            return ui;
+        }
 
         public void ClearFinishedNotice()
         {
@@ -186,6 +257,8 @@ namespace UndoLastAction
             m_FrozenBatchCapture = null;
             m_WaitingOperation = null;
             m_TempBuildingEmittedThisStep = false;
+            m_PreviewBuildings.Clear();
+            m_RetryBuildings = false;
             m_OwnerWaitStarted = -1;
             InvalidateLiveSpatialCaches();
             m_ResolvedOwners.Clear();
@@ -216,6 +289,8 @@ namespace UndoLastAction
             m_OwnerIndexFrame = -1;
             m_WaitingOperation = null;
             m_TempBuildingEmittedThisStep = false;
+            m_PreviewBuildings.Clear();
+            m_RetryBuildings = false;
             m_NextAllowedFrame = 0;
             m_LastStepFrame = -1;
             m_PreExistingOwners.Clear();
@@ -247,6 +322,9 @@ namespace UndoLastAction
             m_OwnerIndexFrame = -1;
             m_WaitingOperation = null;
             m_TempBuildingEmittedThisStep = false;
+            m_PreviewBuildings.Clear();
+            m_RetryBuildings = false;
+            snap.DirectBuildings = false;
             m_BatchPolicy = new UndoBatchPolicy(snap.TotalCount);
             m_OwnerPrefabs.Clear();
             m_PreExistingOwners.Clear();
@@ -324,6 +402,9 @@ namespace UndoLastAction
             m_OwnerIndexFrame = -1;
             m_WaitingOperation = null;
             m_TempBuildingEmittedThisStep = false;
+            m_PreviewBuildings.Clear();
+            m_RetryBuildings = false;
+            snap.DirectBuildings = false;
             m_BatchPolicy = new UndoBatchPolicy(snap.TotalCount);
             m_OwnerPrefabs.Clear();
             m_PreExistingOwners.Clear();
@@ -435,7 +516,8 @@ namespace UndoLastAction
             bool waiting = false, saturated = false, hitBoundary = false;
             const float SubNetBuildingIsolationRadiusSq = 48f * 48f;
             List<float3> emittedSubNetBuildingPositions = null;
-            bool allowSpatialTempBatch = UseTempModeForBuildingUnits && EnableSpatialBuildingBatching &&
+            bool usePreview = UseTempModeForBuildingUnits && !snap.DirectBuildings;
+            bool allowSpatialTempBatch = usePreview && EnableSpatialBuildingBatching &&
                                          snap.Buildings.Count >= SpatialBuildingBatcher.MinBatchBuildingCount;
             List<SpatialBuildingBatcher.SpatialBuildingSlot> tempBuildingBatch = null;
             var env = new PrefabSubNetEnv
@@ -446,10 +528,21 @@ namespace UndoLastAction
             };
             try
             {
+                if (m_RetryBuildings)
+                {
+                    RetryBuildingsDirectly(em, ecb, snap, ref env);
+                    m_NextAllowedFrame = frame + 2;
+                    return true;
+                }
+                m_PreviewBuildings.Clear();
+                m_PreviewRestored = m_PreviewSkipped = 0;
+                m_PreviewRoots = snap.EmittedRootRecords.Count;
                 while (attempted < MaxRequestsPerStep)
                 {
                     if (!m_WaitingOperation.HasValue && !snap.Operations.MoveNext())
                     {
+                        // Spatial batching can reach the end before the last preview is applied.
+                        if (m_TempBuildingEmittedThisStep) break;
                         snap.Operations.Dispose();
                         QueueConnectionRefresh(snap);
                         InvalidateLiveSpatialCaches();
@@ -488,7 +581,7 @@ namespace UndoLastAction
                         }
                     }
 
-                    bool tempBuildingRequest = UseTempModeForBuildingUnits && op.Kind == UndoOperationKind.BuildingUnit;
+                    bool tempBuildingRequest = usePreview && op.Kind == UndoOperationKind.BuildingUnit;
                     if (m_TempBuildingEmittedThisStep && !tempBuildingRequest)
                     {
                         // Never mix non-BuildingUnit ops into an active Temp building wave.
@@ -683,14 +776,18 @@ namespace UndoLastAction
                             break;
                         case UndoOperationKind.BuildingUnit:
                             handledCounts = true;
-                            valid = EmitBuildingUnit(em, ecb, snap, op.Building, ref env, UseTempModeForBuildingUnits, out bool emittedSubNets);
+                            int priorRestored = snap.RestoredCount, priorSkipped = snap.SkippedCount;
+                            valid = EmitBuildingUnit(em, ecb, snap, op.Building, ref env, usePreview, out bool emittedSubNets);
                             if (emittedSubNets)
                             {
                                 emittedSubNetBuildingPositions ??= new List<float3>(4);
                                 emittedSubNetBuildingPositions.Add(op.Building.Position);
                             }
-                            if (valid && UseTempModeForBuildingUnits)
+                            if (valid && usePreview)
                             {
+                                m_PreviewBuildings.Add(op.Building);
+                                m_PreviewRestored += snap.RestoredCount - priorRestored;
+                                m_PreviewSkipped += snap.SkippedCount - priorSkipped;
                                 m_TempBuildingEmittedThisStep = true;
                                 if (allowSpatialTempBatch)
                                 {

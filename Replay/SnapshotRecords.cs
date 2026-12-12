@@ -260,6 +260,7 @@ namespace UndoLastAction
             public int SkippedCount;
             public int OccupiedSkippedCount;
             public bool HasOwnerTimeout;
+            public bool DirectBuildings;
             public IEnumerator<UndoOperation> Operations;
 
             /// <summary>

@@ -332,8 +332,7 @@ namespace UndoLastAction
             m_FinishedNotice = m_ActiveIsRedo ? "RedoStopped" : "UndoStopped";
 
             // No phase has run yet. Return the complete transaction, including its original step id.
-            if (m_ActivePhaseIndex == 0 && !m_ActiveUsingDeletionUndo && m_ActiveRouteIndex == 0 &&
-                m_ActiveCompletedWork == 0 && m_ActiveSkippedWork == 0)
+            if (m_ActivePhaseIndex == 0 && m_ActiveRouteIndex == 0 && done == 0 && skipped == 0)
             {
                 if (m_ActiveIsRedo) m_RedoStack.Push(m_ActiveTx);
                 else m_History.Push(m_ActiveTx);
@@ -599,6 +598,7 @@ namespace UndoLastAction
                     while (m_ActiveRouteIndex < m_ActiveTx.RouteChanges.Count)
                     {
                         RouteChangeRecord rec = m_ActiveTx.RouteChanges[m_ActiveRouteIndex++];
+                        m_EntityRemaps.BeginRoutePreview();
                         ExecuteSingleRouteChange(
                             em, ecb, in rec, m_PendingInverseTx, m_EntityRemaps,
                             out bool emittedTemp, out bool restored, out bool skipped, out bool skippedMissingStop);
@@ -765,26 +765,22 @@ namespace UndoLastAction
             return string.Join(";", parts);
         }
 
-        internal void AbortTempApply(SnapshotReplay deletionUndo, int frame)
+        internal bool NeedsRoutePreview => m_ActivePhases != null && m_ActivePhaseIndex < m_ActivePhases.Count &&
+            m_ActivePhases[m_ActivePhaseIndex] == GlobalUndoExecutionPhase.RestoringRoutes &&
+            m_ActiveRouteIndex < m_ActiveTx.RouteChanges.Count;
+
+        internal bool RouteRetryPending => UnityEngine.Time.frameCount < m_ActiveRouteNextFrame;
+
+        internal void RetryRoutePreview(int delayFrames)
         {
-            if (m_ActiveTx == null) return;
-            // Nothing in this isolated Temp wave was applied. Don't look for its entities later.
-            m_EntityRemaps.CancelFrame(frame);
-            // Only a single, isolated request is safe to retry. Earlier batches may already be permanent.
-            if (m_ActivePhaseIndex == 0 && m_ActiveTotalWork == 1)
-            {
-                if (m_ActiveUsingDeletionUndo) deletionUndo.ClearHistory();
-                if (m_ActiveIsRedo) m_RedoStack.Push(m_ActiveTx);
-                else m_History.Push(m_ActiveTx);
-                MarkHistoryChanged();
-                m_FinishedNotice = "UndoTempConflict";
-                m_FinishedTotalCount = 1;
-                RecordCompletionToast(m_ActiveTx, m_ActiveIsRedo);
-                ClearActiveReplayState(deletionUndo, clearHistory: false);
-                RefreshIdleNotice();
-                return;
-            }
-            FailActiveReplay(deletionUndo, "UndoTempConflict");
+            // ExecuteSingleRouteChange tentatively records exactly one inverse per emission.
+            // Recheck the live route and its stops when a clean preview becomes available.
+            m_EntityRemaps.DiscardRoutePreview();
+            m_ActiveRouteIndex--;
+            m_ActiveCompletedWork--;
+            if (m_PendingInverseTx != null)
+                m_PendingInverseTx.RouteChanges.RemoveAt(m_PendingInverseTx.RouteChanges.Count - 1);
+            m_ActiveRouteNextFrame = UnityEngine.Time.frameCount + delayFrames;
         }
 
         private void FailActiveReplay(SnapshotReplay deletionUndo, string reason)

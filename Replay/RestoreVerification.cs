@@ -34,6 +34,28 @@ namespace UndoLastAction
             m_IssuePosition = null;
         }
 
+        // A rejected route preview will be emitted again. Its missing stops belong
+        // to the eventual submission, not to every attempt.
+        private int m_OmittedBeforePreview;
+        private bool m_HadIssueBeforePreview;
+
+        internal void BeginRoutePreview()
+        {
+            m_OmittedBeforePreview = m_OmittedStops;
+            m_HadIssueBeforePreview = m_FirstIssue != null;
+        }
+
+        internal void DiscardRoutePreview()
+        {
+            if (m_OmittedStops == m_OmittedBeforePreview) return;
+            m_OmittedStops = m_OmittedBeforePreview;
+            if (!m_HadIssueBeforePreview)
+            {
+                m_FirstIssue = null;
+                m_IssuePosition = null;
+            }
+        }
+
         internal void OmitStop(Entity route, int ordinal, float3? position = null)
         {
             if (!DiagnosticsActive) return;

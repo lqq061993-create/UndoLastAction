@@ -46,12 +46,16 @@ internal static partial class HarnessProgram
         EmptyCoverageAndHostReplacement();
         if (bridgeOnly) return Summary();
 #if FACILITIES
+        foreach (string mode in new[] { "partial", "cross", "retained" }) JunctionTrial(mode);
+        BuildingWaveTrial(false);
+        BuildingWaveTrial(true);
+        RouteRetryTrial();
         FacilityRoundTrip();
         CheckConflictSignals();
         BridgeTrial("seventeen");
-        foreach (string kind in new[] { "baseline", "interleaved", "reviewGap", "redoGap", "jumpGap", "stopGap", "history", "stop", "pausedRedo" })
+        foreach (string kind in new[] { "baseline", "interleaved", "reviewGap", "externalGap", "redoGap", "jumpGap", "stopGap", "history", "stop", "pausedRedo" })
             HistoryTrial(kind);
-        foreach (string mode in new[] { "switch", "definition", "unrelated", "late", "isolated", "diagnostic", "lateRoot", "route", "wrongRoute", "driveway", "foreignEdge", "wrongCurve" }) TempScope(mode);
+        foreach (string mode in new[] { "switch", "definition", "hover", "unrelated", "late", "occupied", "stopPending", "isolated", "diagnostic", "lateRoot", "route", "wrongRoute", "driveway", "foreignEdge", "wrongCurve" }) TempScope(mode);
         return Summary();
 #else
         throw new InvalidOperationException("The full suite requires both 0.2.0 repositories. For older versions pass --bridge-only.");
@@ -326,6 +330,77 @@ internal static partial class HarnessProgram
         finally { client.Detach(); UndoBridgePublisher.Unpublish(host); }
     }
 #if FACILITIES
+    // A new branch cuts a road in two. Exercise promotion without both query tags,
+    // the original surviving as a shortened segment, and a four-way junction.
+    private static void JunctionTrial(string mode)
+    {
+        var em = new EntityManager();
+        var history = new GlobalUndoManager();
+        var replay = new SnapshotReplay();
+        var tools = new ToolSystem { activeTool = new ToolBaseSystem { toolID = "Net Tool" } };
+        CreateGlobalUndoQueries(em, out var temps, out var zones, out _, out var created);
+        var prefab = em.Make(82000);
+        em.Set(prefab, new Game.Prefabs.NetData { m_ConnectLayers = Game.Net.Layer.Road });
+        var a = MakeNetNodeWithPrefab(em, 82001, prefab, float3.zero);
+        var b = MakeNetNodeWithPrefab(em, 82002, prefab, new float3(100, 0, 0));
+        var m = MakeNetNodeWithPrefab(em, 82003, prefab, new float3(50, 0, 0));
+        var c = MakeNetNodeWithPrefab(em, 82004, prefab, new float3(50, 0, 60));
+        var d = MakeNetNodeWithPrefab(em, 82005, prefab, new float3(50, 0, -60));
+        Entity Road(int id, Entity start, Entity end) => MakeRoadEdge3D(em, id, prefab, start, end,
+            em.GetComponentData<Game.Net.Node>(start).m_Position, em.GetComponentData<Game.Net.Node>(end).m_Position);
+        var original = Road(82010, a, b);
+        Link(em, a, original);
+        Link(em, b, original);
+        bool retained = mode == "retained";
+        var change = em.Make(82011);
+        em.Set(change, new Temp { m_Original = original, m_Flags = retained ? TempFlags.Modify : TempFlags.Delete });
+        var left = retained ? original : Road(82012, a, m);
+        var right = Road(82013, m, b);
+        var branch = Road(82014, m, c);
+        var added = new List<Entity> { right, branch, m, c };
+        if (!retained) added.Add(left);
+        var other = Entity.Null;
+        if (mode == "cross") { other = Road(82015, d, m); added.Add(other); added.Add(d); }
+        foreach (var e in added) em.Set(e, new Temp { m_Flags = TempFlags.Create });
+        UnityEngine.Time.frameCount += 10;
+        history.OnPreApply(em, tools, replay, temps, zones);
+        em.DestroyEntity(change);
+        if (retained)
+        {
+            em.Set(original, new Game.Net.Edge { m_Start = a, m_End = m });
+            em.Set(original, new Game.Net.Curve { m_Bezier = StraightLine(float3.zero, new float3(50, 0, 0)), m_Length = 50 });
+        }
+        else em.Set(original, new Game.Common.Deleted());
+        foreach (var e in added)
+        {
+            em.RemoveComponent<Temp>(e);
+            em.Set(e, new Game.Common.Created());
+            if (e != right || mode == "retained") em.Set(e, new Game.Common.Applied());
+        }
+        em.Buffer(a, new Game.Net.ConnectedEdge { m_Edge = left });
+        em.Buffer(b, new Game.Net.ConnectedEdge { m_Edge = right });
+        Link(em, m, left); Link(em, m, right); Link(em, m, branch); Link(em, c, branch);
+        if (other != Entity.Null) { Link(em, d, other); Link(em, m, other); }
+        history.OnPostApply(em, created);
+        history.FlushOpenStroke();
+        var tx = history.PeekTopTransaction();
+        Expect("junction-record-" + mode, tx != null && tx.DeletedCount == 0 &&
+            tx.CreatedEntities.Count == (other == Entity.Null ? 1 : 2) &&
+            tx.CreatedEntities.All(x => x.Entity == branch || x.Entity == other) &&
+            !tx.InPlaceNetPatches.ContainsKey(left) && tx.PreservedSplitRefreshTargets.Contains(right),
+            $"created={tx?.CreatedEntities.Count} deleted={tx?.DeletedCount}");
+        RequireSetup(history.StartOrResumeUndo(UndoAssetMask.All, replay), "undo junction");
+        var creations = new List<CreationDefinition>();
+        ReplayGlobalUndoToCompletion(em, history, replay, new Game.Simulation.TerrainSystem(), creations);
+        Expect("junction-no-rebuild-" + mode, creations.Count == 0 &&
+            history.PeekTopRedoTransaction()?.DeletedCount == (other == Entity.Null ? 1 : 2),
+            $"rebuild requests={creations.Count}, redo roots={history.PeekTopRedoTransaction()?.DeletedCount}");
+        Expect("junction-preserved-" + mode, !em.HasComponent<Game.Common.Deleted>(left) &&
+            !em.HasComponent<Game.Common.Deleted>(right) && !em.HasComponent<Game.Common.Deleted>(m) &&
+            em.GetComponentData<Game.Net.Edge>(left).m_End == m && em.HasComponent<Game.Common.Deleted>(branch) &&
+            (other == Entity.Null || em.HasComponent<Game.Common.Deleted>(other)), "keep main road, remove branches");
+    }
+
     private static UndoReplaySystem NewReplay(World w)
     {
         var tools = w.GetOrCreateSystemManaged<ToolSystem>();
@@ -408,6 +483,7 @@ internal static partial class HarnessProgram
                         sys.History.Remaps.OmitStop(props[4], 1, float3.zero);
                         RequireSetup(sys.History.Remaps.NeedsReview, "diagnostic between steps");
                     }
+                    else if (kind == "externalGap") tools.activeTool.toolID = "Move It";
                     else if (kind == "stopGap") sys.Stop();
                     else if (kind == "redoGap") accepted = sys.RequestRedo();
                     else if (kind == "jumpGap") accepted = sys.RequestUndoToStep(ids[0]);
@@ -437,6 +513,158 @@ internal static partial class HarnessProgram
         }
         finally { sys.DestroyForTest(); }
     }
+    private static Entity MaterializePreview(EntityManager em, ToolOutputBarrier barrier)
+    {
+        Entity carrier = Entity.Null;
+        foreach (var cmd in barrier.CurrentBuffer.Commands)
+        {
+            if (cmd.Kind == EntityCommandBuffer.Kind.Create)
+            {
+                em.RawCreate(cmd.Entity.Index);
+                carrier = cmd.Entity;
+            }
+            else if (cmd.Kind == EntityCommandBuffer.Kind.AddComponent)
+                em.Components(cmd.Entity)[cmd.Type] = cmd.Value;
+            else if (cmd.Kind == EntityCommandBuffer.Kind.AddBuffer && cmd.Type == typeof(Game.Routes.WaypointDefinition))
+                em.SetBuffer(cmd.Entity, (DynamicBuffer<Game.Routes.WaypointDefinition>)cmd.Value);
+        }
+        return carrier;
+    }
+
+    private static void RouteRetryTrial()
+    {
+        var w = new World();
+        var em = w.EntityManager;
+        var sys = NewReplay(w);
+        try
+        {
+            var tools = w.GetOrCreateSystemManaged<ToolSystem>();
+            var barrier = w.GetOrCreateSystemManaged<ToolOutputBarrier>();
+            tools.activeTool.toolID = "Bulldoze Tool";
+            CreateGlobalUndoQueries(em, out var temps, out var zones, out _, out var created);
+            var prefab = em.Make(84000);
+            em.Set(prefab, new Game.Prefabs.RouteData());
+            var stopPrefab = MakeObjectPrefab(em, 84001);
+            var pos = new float3(40, 0, 0);
+            var a = MakeStaticObject(em, 84002, stopPrefab, float3.zero);
+            var b = MakeStaticObject(em, 84003, stopPrefab, pos);
+            var omitted = MakeStaticObject(em, 84020, stopPrefab, pos * 0.5f);
+            var original = MakeRouteEntity(em, 84004, prefab, default, (84005, float3.zero, a),
+                (84021, pos * 0.5f, omitted), (84006, pos, b));
+            var deletion = em.Make(84007);
+            em.Set(deletion, new Temp { m_Original = original, m_Flags = TempFlags.Delete });
+            UnityEngine.Time.frameCount += 10;
+            sys.History.OnPreApply(em, tools, sys.Snapshots, temps, zones);
+            em.DestroyEntity(deletion);
+            em.DestroyEntity(original);
+            sys.History.OnPostApply(em, created);
+            sys.History.FlushOpenStroke();
+            em.DestroyEntity(omitted);
+            Mod.Settings.EnableRestoreDiagnostics = true;
+            RequireSetup(sys.RequestUndo(), "route undo");
+            var foreign = em.Make(84008);
+            em.Set(foreign, new Temp { m_Cost = 233, m_Flags = TempFlags.Modify });
+            void Tick()
+            {
+                barrier.ClearBuffer();
+                UnityEngine.Time.frameCount++;
+                sys.UpdateForTest();
+            }
+            Tick();
+            Expect("route-wait", sys.WaitingForRoutePreview && sys.History.HasActiveUndo &&
+                barrier.CurrentBuffer == null && tools.applyMode != ApplyMode.Apply, "no writes during hover");
+            em.RemoveComponent<Temp>(foreign);
+            Tick();
+            var carrier = MaterializePreview(em, barrier);
+            em.Set(foreign, new Temp { m_Cost = 233, m_Flags = TempFlags.Modify });
+            Tick();
+            Expect("route-late", sys.History.HasActiveUndo && !sys.History.Remaps.HasPending &&
+                em.GetComponentData<Temp>(foreign).m_Cost == 233 &&
+                sys.History.GetSelectiveUiSnapshot(sys.SelectedCategories, sys.Snapshots).RestoredCount == 0,
+                "rejected preview is not counted");
+            em.DestroyEntity(carrier);
+            em.RemoveComponent<Temp>(foreign);
+            for (int i = 0; i < 10; i++)
+            {
+                Tick();
+                if (sys.IsTempGuardActiveForFrame(UnityEngine.Time.frameCount)) break;
+            }
+            RequireSetup(barrier.CurrentBuffer != null, "automatic route retry");
+            MaterializePreview(em, barrier);
+            var restored = MakeRouteEntity(em, 84010, prefab, default, (84011, float3.zero, a), (84012, pos, b));
+            em.Set(restored, new Temp { m_Flags = TempFlags.Create });
+            Tick();
+            Expect("route-closed-loop", tools.applyMode == ApplyMode.Apply, "game consumed the closing copy");
+            typeof(ToolBaseSystem).GetProperty("applyMode").SetValue(tools.activeTool, ApplyMode.None);
+            em.RemoveComponent<Temp>(restored);
+            for (int i = 0; i < 5 && sys.History.HasActiveUndo; i++) Tick();
+            Expect("route-missing-once", sys.History.Remaps.Verification.Split('|')[3] == "1",
+                sys.History.Remaps.Verification);
+            Expect("route-one-inverse", sys.History.PeekTopRedoTransaction()?.RouteChanges.Count == 1,
+                "one successful route, one inverse");
+        }
+        finally { Mod.Settings.EnableRestoreDiagnostics = false; sys.DestroyForTest(); }
+    }
+
+    private static void BuildingWaveTrial(bool spatial)
+    {
+        var w = new World();
+        var em = w.EntityManager;
+        var sys = NewReplay(w);
+        bool previous = Mod.Settings.EnableSpatialBuildingBatching;
+        try
+        {
+            Mod.Settings.EnableSpatialBuildingBatching = spatial;
+            var tools = w.GetOrCreateSystemManaged<ToolSystem>();
+            var barrier = w.GetOrCreateSystemManaged<ToolOutputBarrier>();
+            var prefab = MakeObjectPrefab(em, 83000);
+            var roots = new List<Entity>();
+            int count = spatial ? 6 : 3;
+            for (int i = 0; i < count; i++)
+                roots.Add(MakeStaticObject(em, 83001 + i, prefab, new float3(100 * i, 0, 0), true));
+            sys.History.PushBulkDelete(sys.Snapshots.CaptureDetachedSnapshot(em, Cascade.Plan(em, roots)));
+            foreach (var root in roots) em.DestroyEntity(root);
+            RequireSetup(sys.RequestUndo(), "start building wave");
+            var emitted = new List<float>();
+            int waves = 0;
+            for (int i = 0; i < 60 && sys.History.HasActiveUndo; i++)
+            {
+                UnityEngine.Time.frameCount++;
+                barrier.ClearBuffer();
+                sys.UpdateForTest();
+                if (barrier.CurrentBuffer == null) continue;
+                var defs = ReadEmittedComponents<ObjectDefinition>(barrier.CurrentBuffer);
+                if (defs.Count == 0) continue;
+                if (!sys.IsTempGuardActiveForFrame(UnityEngine.Time.frameCount))
+                {
+                    foreach (var def in defs) emitted.Add(def.m_Position.x);
+                    continue;
+                }
+                var carrier = MaterializePreview(em, barrier);
+                bool accept = !spatial && waves == 0;
+                waves++;
+                var own = MakeStaticObject(em, 83010, prefab, defs[0].m_Position, true);
+                em.Set(own, new Temp { m_Flags = TempFlags.Create });
+                if (!accept && defs.Count == 1) tools.activeTool = new ToolBaseSystem { toolID = "Net Tool" };
+                UnityEngine.Time.frameCount++;
+                barrier.ClearBuffer();
+                sys.UpdateForTest();
+                Expect("wave-apply-" + spatial + "-" + waves, (tools.applyMode == ApplyMode.Apply) == accept,
+                    $"preview roots={defs.Count}");
+                if (accept) emitted.Add(defs[0].m_Position.x);
+                typeof(ToolBaseSystem).GetProperty("applyMode").SetValue(tools.activeTool, ApplyMode.None);
+                em.DestroyEntity(own);
+                em.DestroyEntity(carrier);
+            }
+            var result = sys.History.GetSelectiveUiSnapshot(sys.SelectedCategories, sys.Snapshots);
+            Expect("wave-once-" + spatial, !sys.History.HasActiveUndo && emitted.Count == count &&
+                emitted.Distinct().Count() == count && result.FinishedRestoredCount == count &&
+                sys.History.PeekTopRedoTransaction()?.CreatedEntities.Count == count,
+                $"waves={waves} emitted={emitted.Count} total={result.FinishedRestoredCount}");
+        }
+        finally { Mod.Settings.EnableSpatialBuildingBatching = previous; sys.DestroyForTest(); }
+    }
+
     private static void TempScope(string mode)
     {
         var w = new World();
@@ -470,24 +698,26 @@ internal static partial class HarnessProgram
                 em.DestroyEntity(b);
             }
             var foreignDef = em.Make(52002);
+            if (mode == "hover") em.Set(foreignDef, new Temp { m_Flags = TempFlags.Modify, m_Cost = 142 });
             if (mode == "definition") em.AddComponentData(foreignDef, new CreationDefinition { m_Flags = CreationFlags.Delete });
             UnityEngine.Time.frameCount += 10;
             Mod.Settings.EnableRestoreDiagnostics = mode == "diagnostic" || mode == "switch";
             RequireSetup(sys.RequestUndo(), "start building");
             sys.UpdateForTest();
-            RequireSetup(sys.IsTempGuardActiveForFrame(UnityEngine.Time.frameCount), "temp frame");
             var barrier = w.GetOrCreateSystemManaged<ToolOutputBarrier>();
-            Entity carrier = Entity.Null;
-            foreach (var cmd in barrier.CurrentBuffer.Commands)
+            int PermanentRoots() => barrier.CurrentBuffer == null ? 0 :
+                ReadEmittedComponents<CreationDefinition>(barrier.CurrentBuffer)
+                    .Count(def => def.m_Prefab == prefab && (def.m_Flags & CreationFlags.Permanent) != 0);
+            if (mode == "definition" || mode == "hover")
             {
-                if (cmd.Kind == EntityCommandBuffer.Kind.Create)
-                {
-                    em.RawCreate(cmd.Entity.Index);
-                    carrier = cmd.Entity;
-                }
-                else if (cmd.Kind == EntityCommandBuffer.Kind.AddComponent)
-                    em.Components(cmd.Entity)[cmd.Type] = cmd.Value;
+                Expect("direct-" + mode, !sys.IsTempGuardActiveForFrame(UnityEngine.Time.frameCount) &&
+                    PermanentRoots() == 1 && tools.applyMode == ApplyMode.None &&
+                    (mode == "definition" ? em.HasComponent<CreationDefinition>(foreignDef) :
+                        em.GetComponentData<Temp>(foreignDef).m_Cost == 142), "bypass global previews");
+                return;
             }
+            RequireSetup(sys.IsTempGuardActiveForFrame(UnityEngine.Time.frameCount), "temp frame");
+            Entity carrier = MaterializePreview(em, barrier);
             RequireSetup(carrier != Entity.Null && em.HasComponent<UndoRestoreCarrier>(carrier), "undo carrier");
             guard.UpdateForTest();
             if (mode == "late") em.AddComponentData(foreignDef, new CreationDefinition { m_Flags = CreationFlags.Delete });
@@ -525,6 +755,8 @@ internal static partial class HarnessProgram
             if (mode == "unrelated") em.AddComponentData(unrelated, new Temp { m_Cost = 987, m_Value = 654, m_Flags = TempFlags.Modify });
             em.AddComponentData(unrelated, new Warning());
             em.AddComponentData(unrelated, new Error());
+            if (mode == "stopPending") sys.Stop();
+            if (mode == "occupied") em.Set(foreignDef, new CreationDefinition { m_Flags = CreationFlags.Delete });
             if (mode == "switch") tools.activeTool = new ToolBaseSystem { toolID = "Net Tool" };
             UnityEngine.Time.frameCount++;
             sys.UpdateForTest();
@@ -535,8 +767,9 @@ internal static partial class HarnessProgram
             var state = sys.History.GetSelectiveUiSnapshot(sys.SelectedCategories, sys.Snapshots);
             Expect("temp-" + mode, em.Exists(foreignDef) && untouched && warning && error &&
                 (tools.applyMode == ApplyMode.Apply) == ok && em.GetComponentData<Temp>(own).m_Cost == (ok ? 0 : 4520) &&
-                (ok || (!sys.History.HasActiveUndo && sys.History.RedoHistoryDepth == 0 &&
-                    sys.History.HistoryDepth == 1 && state.FinishedNotice == "UndoTempConflict")),
+                (ok || (mode == "stopPending" ? !sys.History.HasActiveUndo && state.FinishedNotice == "UndoStopped" :
+                    sys.History.HasActiveUndo && sys.History.RedoHistoryDepth == 0 && state.RestoredCount == 0 &&
+                    string.IsNullOrEmpty(state.FinishedNotice))),
                 $"definition={em.Exists(foreignDef)} untouched={untouched} warning={warning} error={error} mode={tools.applyMode} history={sys.History.HistoryDepth} notice={state.FinishedNotice}");
             if (single)
             {
@@ -592,17 +825,26 @@ internal static partial class HarnessProgram
                 }
                 ui.DestroyForTest();
             }
-            if (mode == "switch")
+            if (!ok)
             {
-                Expect("no-conflict-focus", !sys.History.Remaps.HasPending && !sys.FocusRestoreIssue(), "preview rejected");
+                Expect("no-stale-" + mode, !sys.History.Remaps.HasPending && !sys.FocusRestoreIssue(), "preview rejected");
                 em.DestroyEntity(own);
-                barrier.ClearBuffer();
-                UnityEngine.Time.frameCount += 2;
-                RequireSetup(sys.RequestUndo(), "conflicted building can be retried");
-                sys.UpdateForTest();
-                var retry = sys.History.GetSelectiveUiSnapshot(sys.SelectedCategories, sys.Snapshots);
-                Expect("temp-retry-progress", retry.RestoredCount == 1 && retry.ActiveTotalCount == 1,
-                    $"submitted={retry.RestoredCount} total={retry.ActiveTotalCount}");
+                if (mode == "occupied") MakeStaticObject(em, 52030, prefab, new float3(10, 0, 5), true);
+                int submitted = 0;
+                for (int i = 0; i < 12; i++)
+                {
+                    barrier.ClearBuffer();
+                    UnityEngine.Time.frameCount++;
+                    sys.UpdateForTest();
+                    submitted += PermanentRoots();
+                }
+                var result = sys.History.GetSelectiveUiSnapshot(sys.SelectedCategories, sys.Snapshots);
+                bool shouldRestore = mode != "stopPending" && mode != "occupied";
+                Expect("continue-" + mode, !sys.History.HasActiveUndo && submitted == (shouldRestore ? 1 : 0) &&
+                    result.FinishedRestoredCount == submitted && sys.History.RedoHistoryDepth == submitted &&
+                    (mode != "stopPending" || sys.History.HistoryDepth == 1) &&
+                    (mode != "occupied" || result.FinishedSkippedCount == 1),
+                    $"direct={submitted} restored={result.FinishedRestoredCount} redo={sys.History.RedoHistoryDepth}");
             }
         }
         finally { sys.DestroyForTest(); }

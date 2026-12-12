@@ -170,6 +170,27 @@ namespace UndoLastAction
             Dictionary<Entity, Entity> nodeMap = replacedNodeMap;
             Entity MapNode(Entity n) => nodeMap.TryGetValue(n, out Entity mapped) ? mapped : n;
 
+            // Applied and Created need not coexist on every promoted half of a split.
+            // Supplement only this local reconciliation view, never the list of undo deletion roots.
+            if (lineageMap != null && lineageMap.Count != 0)
+            {
+                HashSet<Entity> seen = null;
+                List<Entity> augmented = null;
+                foreach (var lin in lineageMap.Values)
+                {
+                    Entity e = lin.TempEntity;
+                    if (!lin.IsEdge || (lin.Flags & (TempFlags.Create | TempFlags.Replace)) == 0 ||
+                        (lin.Flags & (TempFlags.Cancel | TempFlags.Delete)) != 0 ||
+                        !IsAlivePermanent(em, e) || !em.HasComponent<Edge>(e) ||
+                        (!em.HasComponent<Created>(e) && !em.HasComponent<Applied>(e))) continue;
+                    seen ??= createdList == null ? new HashSet<Entity>() : new HashSet<Entity>(createdList);
+                    if (!seen.Add(e)) continue;
+                    augmented ??= createdList == null ? new List<Entity>() : new List<Entity>(createdList);
+                    augmented.Add(e);
+                }
+                if (augmented != null) createdList = augmented;
+            }
+
             // Step 1A: Node replacement via explicit TempFlags.Replace
             if (lineageMap != null && lineageMap.Count > 0)
             {
@@ -303,7 +324,7 @@ namespace UndoLastAction
             }
 
             // Step 4: Multi-segment collinear Split chain (keep split halves, delete only new branch)
-            if (!isBulldozeTool && createdList != null && createdList.Count >= 2)
+            if (!isBulldozeTool && createdList != null && createdList.Count > 0)
             {
                 ReconcileSplitChains(em, tx, createdList, origMetaMap, MapNode, reconciledOriginals, reconciledSkipCreated, AddRefreshTarget);
             }
@@ -857,13 +878,12 @@ namespace UndoLastAction
             }
 
             var allCandidates = new List<SplitChainCandidate>();
-            for (int i = 0; i < createdList.Count; i++)
+            void AddCandidate(Entity e)
             {
-                Entity e = createdList[i];
                 if (reconciledSkipCreated.Contains(e) || !IsAlivePermanent(em, e) ||
                     !em.HasComponent<Edge>(e) || !em.HasComponent<Curve>(e) || !em.HasComponent<PrefabRef>(e))
                 {
-                    continue;
+                    return;
                 }
 
                 Edge edge = em.GetComponentData<Edge>(e);
@@ -890,17 +910,41 @@ namespace UndoLastAction
                 });
             }
 
-            if (allCandidates.Count < 2) return;
+            foreach (Entity e in createdList) AddCandidate(e);
+            if (allCandidates.Count == 0) return;
 
-            var deletedOldEdges = GatherUnreconciledDeletedEdges(em, tx, reconciledOriginals);
+            var originals = GatherUnreconciledDeletedEdges(em, tx, reconciledOriginals);
+            // ApplyNet can shorten the original edge in place and promote just the other half.
+            // Restrict that surviving half to its own chain, and exclude upgrades/extensions.
+            var retained = new HashSet<Entity>();
+            if (tx.PendingModifiedInPlace != null)
+            {
+                foreach (var entry in tx.PendingModifiedInPlace)
+                {
+                    Entity e = entry.Key;
+                    InPlaceNetRecord before = entry.Value;
+                    if (!before.HasEdge || !before.HasCurve || reconciledOriginals.Contains(e) ||
+                        !IsAlivePermanent(em, e) || !em.HasComponent<Edge>(e) || !em.HasComponent<Curve>(e) ||
+                        !em.HasComponent<PrefabRef>(e) || !HasSameOwner(em, in before, e) ||
+                        IsSemanticNetMutation(em, e, in before, tx.SourceToolId)) continue;
+                    Edge live = em.GetComponentData<Edge>(e);
+                    bool startKept = live.m_Start == mapNode(before.EdgeStart);
+                    bool endKept = live.m_End == mapNode(before.EdgeEnd);
+                    if (startKept == endKept || em.GetComponentData<Curve>(e).m_Length >= before.CurveLength) continue;
+                    if (!candidateEdges.Contains(e)) AddCandidate(e);
+                    retained.Add(e);
+                    originals.Add(e);
+                }
+            }
+            if (allCandidates.Count < 2) return;
             var usedCandidateIndices = new HashSet<int>();
             var matchedIndices = new List<int>(4);
             var matchedMidNodeIds = new List<int>(4);
             bool logUnreconciled = !GlobalUndoPolicy.IsBulldozeToolId(tx.SourceToolId);
 
-            for (int i = 0; i < deletedOldEdges.Count; i++)
+            for (int i = 0; i < originals.Count; i++)
             {
-                Entity oldEdgeEnt = deletedOldEdges[i];
+                Entity oldEdgeEnt = originals[i];
                 if (!origMetaMap.TryGetValue(oldEdgeEnt, out InPlaceNetRecord oldMeta) ||
                     !oldMeta.HasEdge || !oldMeta.HasCurve)
                 {
@@ -942,7 +986,8 @@ namespace UndoLastAction
                 var availToAll = new List<int>(allCandidates.Count);
                 for (int c = 0; c < allCandidates.Count; c++)
                 {
-                    if (!usedCandidateIndices.Contains(c))
+                    if (!usedCandidateIndices.Contains(c) &&
+                        (!retained.Contains(candidateEdges[c]) || candidateEdges[c] == oldEdgeEnt))
                     {
                         available.Add(allCandidates[c]);
                         availToAll.Add(c);
@@ -970,6 +1015,10 @@ namespace UndoLastAction
                         matchedViaMovedEndpoint = true;
                     }
                 }
+
+                if (matched && retained.Contains(oldEdgeEnt) &&
+                    !matchedIndices.Exists(idx => candidateEdges[availToAll[idx]] == oldEdgeEnt))
+                    matched = false;
 
                 if (!matched)
                 {

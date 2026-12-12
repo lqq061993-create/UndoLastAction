@@ -542,6 +542,9 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                                 .replace("{1}", String(globalUndo.batchUndoTotal))}
                                         </div>
                                     )}
+                                    {undo.notice === "UndoWaitingPreview" && (
+                                        <div className={styles.floatingSub}>{translateUndoNoticeKey(undo.notice, t)}</div>
+                                    )}
                                     <UndoProgressBanner
                                         restoredCount={undo.restoredCount}
                                         skippedCount={undo.skippedCount}
@@ -898,6 +901,9 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                             </span>
                                         </div>
                                     </div>
+                                    {undo.notice === "UndoWaitingPreview" && (
+                                        <div className={styles.floatingSub}>{translateUndoNoticeKey(undo.notice, t)}</div>
+                                    )}
                                     <UndoProgressBanner
                                         restoredCount={undo.restoredCount}
                                         skippedCount={undo.skippedCount}

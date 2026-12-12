@@ -4,14 +4,14 @@
 
 # Undo Last Action (Beta) · 撤回上一步（测试版）
 
-**Standalone Global Undo & Redo Mod for *Cities: Skylines II* · v0.2.1**<br>
+**Standalone Global Undo & Redo Mod for *Cities: Skylines II* · v0.2.2**<br>
 **Pure ECS Architecture · Zero Harmony Patching · Native Pipeline Replay**
 
 [Paradox Mods (ID: 171545)](https://mods.paradoxplaza.com/mods/171545/Windows) · [Forum Feedback](https://forum.paradoxplaza.com/forum/threads/undo-last-action-beta-0-1-feedback.1954926/) · [简体中文说明](README.md)
 
 </div>
 
-## 0.2.1 source update
+## 0.2.2 source update
 
 [Previous 0.2.0 test build (excludes this fix)](https://github.com/lqq061993-create/UndoLastAction/releases/tag/v0.2.0) · [Test checklist and roadmap in Chinese](NEXT.md)
 
@@ -23,7 +23,7 @@
 
 The offline simulations and UI build passed. A build against the game assemblies and in-game verification are pending.
 
-Finish other tool previews before restoring buildings or transport lines. If a preview cannot be attributed to this restore, replay stops. Check the city and history before retrying. Earlier batches may already have taken effect. Use a copy of your save.
+Buildings switch to direct creation when another preview is present. Routes wait for a clear preview and retry automatically. Actual road conflicts still block writes. Test with a copy of your save.
 
 ---
 
@@ -35,7 +35,7 @@ Finish other tool previews before restoring buildings or transport lines. If a p
 >
 > **2. AI-Assisted Creation & Beta Risk Notice**  
 > All C# code, React/Cohtml UI, automated tests, preview artwork, and documentation in this mod were created with **AI collaboration (Gemini / GPT)**.  
-> This is a **v0.2.1 development version**. Please **back up important saves** before testing. Static asset undo submits native rebuild requests and **does not restore simulation state** (households, jobs, economy, vehicles, or citizens). Always rely on save games for critical rollbacks.
+> This is a **v0.2.2 development version**. Please **back up important saves** before testing. Static asset undo submits native rebuild requests and **does not restore simulation state** (households, jobs, economy, vehicles, or citizens). Always rely on save games for critical rollbacks.
 
 ---
 
@@ -43,9 +43,9 @@ Finish other tool previews before restoring buildings or transport lines. If a p
 
 | Category | Supported Operations | Implementation Highlights | Setting (Default) |
 | :--- | :--- | :--- | :---: |
-| **Build** | Buildings, roads, trees, props, decals | Safely deletes newly created entities while road lineage reconciliation preserves adjacent junctions without flicker | `UndoTrackBuild` (`true`) |
-| **Bulldoze** | Single/multiple buildings, roads, attached assets | **Whole-building 2-frame native `Temp -> ApplyTool` pipeline** so CS2 natively wires sub-nets, sub-areas, sidewalks & vehicle access | `UndoTrackBulldoze` (`true`) |
-| **Upgrade & Intersection Rules (`Upgrade` / `ServiceUpgrade`)** | Road upgrades/replacements, roadside trees/wide sidewalks/sound barriers (`SubReplacement`), traffic lights/crosswalks/stop signs/turn bans/**roundabouts (`Roundabout`)**/one-way reversal, physical & non-physical building upgrades | Zero-flicker in-place node/edge restore with immediate `ConnectedEdge` refresh; deleting a building upgrade refreshes parent `InstalledUpgrade` | `UndoTrackUpgrade` (`true`) |
+| **Build** | Buildings, roads, trees, props, decals | Tracks split road segments to preserve the existing road when removing a new branch | `UndoTrackBuild` (`true`) |
+| **Bulldoze** | Single/multiple buildings, roads, attached assets | Isolated native previews or direct creation with connection refresh when tools overlap | `UndoTrackBulldoze` (`true`) |
+| **Upgrade & Intersection Rules (`Upgrade` / `ServiceUpgrade`)** | Road upgrades/replacements, roadside trees/wide sidewalks/sound barriers (`SubReplacement`), traffic lights/crosswalks/stop signs/turn bans/**roundabouts (`Roundabout`)**/one-way reversal, physical & non-physical building upgrades | In-place node/edge restore with immediate `ConnectedEdge` refresh; deleting a building upgrade refreshes parent `InstalledUpgrade` | `UndoTrackUpgrade` (`true`) |
 | **Zoning (`Zone`)** | Continuous zone painting & erasing | First-Write-Wins stroke coalescing for single-step Undo & symmetric Redo | `UndoTrackZone` (`true`) |
 | **Terrain** | Shift, level, soften & slope height brushes | **Compact per-tile dirty sub-rect differential storage** (auto-promotes >75% dirty tiles to full 64×64) with 32 MB budget & partial GPU sync (2–3× history capacity) | `UndoTrackTerrain` (`true`) |
 | **Relocate** | In-place relocation of buildings, upgrades & standalone objects | Rigid-body transforms the full sub-object / sub-net / sub-area hierarchy with zero ghost clones and external-move conflict guard | `UndoTrackRelocate` (`true`) |
@@ -77,7 +77,7 @@ Finish other tool previews before restoring buildings or transport lines. If a p
 | Mod | Policy | Notes |
 | :--- | :--- | :--- |
 | **Move It** | Auto-yield `Ctrl+Z` | Yields shortcut and pauses capture while Move It is active |
-| **Anarchy** | In-game verification pending | Mixed previews stop replay. Other tools retain their previews, costs and warnings. |
+| **Anarchy** | In-game verification pending | Buildings bypass mixed previews. Other tools retain their previews, costs and warnings. |
 | **Line Tool** | Compatible + Coalescing | Recognized for multi-frame brush coalescing when `CoalesceBrushStrokes` is enabled |
 | **Road Builder** | Compatible | Preserves custom road prefabs and in-place composition flags |
 | **Find It / Plop the Growables** | Compatible | Tracks placement, bulldozing, and relocation normally |

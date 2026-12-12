@@ -207,7 +207,8 @@ namespace UndoLastAction
             int undoRestored = undoBusy ? undoUi.RestoredCount : 0;
             int undoSkipped = undoBusy ? undoUi.SkippedCount : 0;
             int undoTotal = undoBusy ? undoUi.ActiveTotalCount : 0;
-            string undoNotice = undoUi.Notice ?? string.Empty;
+            string undoNotice = canUse && undoInProgress && replay.WaitingForRoutePreview
+                ? "UndoWaitingPreview" : undoUi.Notice ?? string.Empty;
             string undoFinishedNotice = undoUi.FinishedNotice ?? string.Empty;
             string verification = canUse && !undoBusy && replay.History.HasSubmissionNotice
                 ? replay.History.Remaps.Verification : string.Empty;

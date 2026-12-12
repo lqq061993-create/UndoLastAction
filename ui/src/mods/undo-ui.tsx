@@ -71,7 +71,7 @@ const UNDO_NOTICE_FALLBACKS: Record<string, string> = {
         "Requests submitted. Check access and service in the city.",
     UndoSubmittedPartial:
         "Requests submitted with omissions. Check the city.",
-    UndoTempConflict: "Restore stopped because the preview could not be isolated. Close other tools and check the city and history before retrying.",
+    UndoWaitingPreview: "Waiting for a clear preview. Route restore will continue automatically.",
     UndoStopped: "Undo stopped. The remaining items were not submitted for rebuild.",
     RedoSubmitted: "Redo requests submitted.",
     RedoSubmittedPartial: "Redo completed with omissions (some items were skipped).",
