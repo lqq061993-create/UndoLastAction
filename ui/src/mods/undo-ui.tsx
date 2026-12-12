@@ -1,34 +1,12 @@
 import React from "react";
-import geminiUndoIconUrl from "./gemini-undo-icon.svg";
+import historyIconUrl from "./history-icon.svg";
 import glowIconUrl from "./glow-icon.svg";
 import undoIconUrl from "./undo-icon.svg";
 import styles from "./undo-progress-banner.module.scss";
 
-export const GEMINI_UNDO_ICON = geminiUndoIconUrl;
+export const HISTORY_ICON = historyIconUrl;
 export const GLOW_ICON = glowIconUrl;
 export const UNDO_ICON = undoIconUrl;
-
-export function hslToRgbaCss(hDeg: number, sPct: number, lPct: number, alpha = 1): string {
-    const h = ((hDeg % 360) + 360) % 360;
-    const s = Math.max(0, Math.min(100, sPct)) / 100;
-    const l = Math.max(0, Math.min(100, lPct)) / 100;
-    const c = (1 - Math.abs(2 * l - 1)) * s;
-    const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
-    const m = l - c / 2;
-    let r = 0;
-    let g = 0;
-    let b = 0;
-    if (h < 60) { r = c; g = x; }
-    else if (h < 120) { r = x; g = c; }
-    else if (h < 180) { g = c; b = x; }
-    else if (h < 240) { g = x; b = c; }
-    else if (h < 300) { r = x; b = c; }
-    else { r = c; b = x; }
-    const R = Math.round((r + m) * 255);
-    const G = Math.round((g + m) * 255);
-    const B = Math.round((b + m) * 255);
-    return alpha >= 0.999 ? `rgb(${R}, ${G}, ${B})` : `rgba(${R}, ${G}, ${B}, ${alpha.toFixed(3)})`;
-}
 
 export interface UndoUiState {
     busy: boolean;

@@ -1,296 +1,32 @@
-$border-subtle: rgba(148, 178, 218, 0.18);
-$text-muted: rgba(176, 198, 226, 0.76);
-$accent-info-border: rgba(96, 198, 255, 0.62);
-$radius-sm: 4rem;
-$radius-md: 6rem;
-
-.tooltipContainer {
-    pointer-events: none !important;
+// Width follows the binding. Disabling effects also disables interpolation.
+.tooltipContainer { pointer-events: none !important; }
+.tooltipTitle { font-size: 13rem; font-weight: 700; color: #ffffff; margin-bottom: 4rem; }
+.tooltipDesc { font-size: 12rem; color: #c7d9e7; }
+.undoProgressBox { padding: 10rem; border-radius: 8rem; background-color: #102130; }
+.undoProgressTop, .summaryLeft, .undoProgressActions {
+    display: flex; flex-direction: row; flex-wrap: wrap; align-items: center;
 }
-
-.tooltipTitle {
-    font-size: 12rem;
-    font-weight: 700;
-    color: #ffffff;
-    margin-bottom: 3rem;
-    pointer-events: none !important;
+.undoProgressTop { justify-content: space-between; }
+.undoProgressActions { margin-left: auto; }
+.undoProgressLabel { font-size: 12rem; font-weight: 600; color: #e1edf8; }
+.undoProgressPct { margin-left: 6rem; font-size: 14rem; font-weight: 700; color: #7de8d5; }
+.undoPauseBtn, .undoStopBtn {
+    padding: 4rem 9rem; border-radius: 5rem; margin-left: 5rem; font-size: 12rem;
+    border-width: 0; transition: background-color 120ms ease-out;
 }
-
-.tooltipDesc {
-    font-size: 11rem;
-    color: rgba(212, 224, 240, 0.92);
-    max-width: 240rem;
-    pointer-events: none !important;
-}
-
-.compactHint {
-    font-size: 10rem;
-    color: $text-muted;
-    flex-shrink: 1;
-    min-width: 0;
-    max-width: 100%;
-}
-
-.summaryLeft {
-    display: flex;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    flex-shrink: 1;
-    min-width: 0;
-}
-
-.undoScopeSummaryBar {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    padding: 3rem 7rem;
-    margin-bottom: 5rem;
-    border-radius: $radius-sm;
-    background-color: rgba(18, 28, 44, 0.84);
-    border-width: 1rem;
-    border-style: solid;
-    border-color: $border-subtle;
-    cursor: pointer;
-}
-
-.undoScopeSummaryBar:hover {
-    background-color: rgba(28, 44, 68, 0.92);
-    border-color: $accent-info-border;
-}
-
-.undoScopeSummaryLabel {
-    font-size: 9.5rem;
-    font-weight: 700;
-    color: $text-muted;
-    margin-right: 6rem;
-    white-space: nowrap;
-    flex-shrink: 0;
-}
-
-.undoScopeSummaryChips {
-    display: flex;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    flex: 1;
-    min-width: 0;
-}
-
-.undoScopeMiniChip {
-    padding: 1rem 5rem;
-    margin-right: 3rem;
-    margin-bottom: 1rem;
-    border-radius: 3rem;
-    background-color: rgba(30, 86, 134, 0.55);
-    border-width: 1rem;
-    border-style: solid;
-    border-color: rgba(102, 196, 255, 0.45);
-    color: #d6f0ff;
-    font-size: 9rem;
-    font-weight: 600;
-    white-space: nowrap;
-}
-
-.undoProgressBox {
-    display: flex;
-    flex-direction: column;
-    padding: 6rem 8rem;
-    margin-bottom: 5rem;
-    border-radius: $radius-md;
-    background-color: rgba(16, 56, 94, 0.62);
-    border-width: 1rem;
-    border-style: solid;
-    border-color: rgba(94, 198, 255, 0.72);
-}
-
-.undoProgressTop {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    margin-bottom: 4rem;
-}
-
-.undoProgressLabel {
-    font-size: 10rem;
-    font-weight: 700;
-    color: #dff4ff;
-    white-space: nowrap;
-}
-
-.undoProgressPct {
-    margin-left: 5rem;
-    padding: 1rem 5rem;
-    border-radius: 3rem;
-    background-color: rgba(24, 148, 212, 0.36);
-    color: #b8ecff;
-    font-size: 9.5rem;
-    font-weight: 700;
-}
-
-.undoProgressActions {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    flex-shrink: 0;
-    margin-left: 8rem;
-}
-
-.undoPauseBtn,
-.undoStopBtn {
-    height: 21rem;
-    padding: 0 8rem;
-    border-radius: 3rem;
-    border-width: 1rem;
-    border-style: solid;
-    color: #ffffff;
-    font-size: 10rem;
-    font-weight: 700;
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    flex-shrink: 0;
-    white-space: nowrap;
-}
-
-.undoPauseBtn {
-    background-color: rgba(168, 114, 24, 0.9);
-    border-color: rgba(255, 206, 110, 0.85);
-}
-
-.undoPauseBtn:hover {
-    background-color: rgba(196, 136, 32, 0.98);
-    border-color: rgba(255, 226, 154, 1);
-}
-
-.undoStopBtn {
-    margin-left: 4rem;
-    background-color: rgba(154, 64, 58, 0.9);
-    border-color: rgba(242, 168, 160, 0.82);
-}
-
-.undoStopBtn:hover {
-    background-color: rgba(186, 76, 68, 0.98);
-    border-color: rgba(255, 204, 198, 1);
-}
-
-.undoProgressTrack,
-.undoProgressTrackPlain {
-    position: relative;
-    width: 100%;
-    height: 22rem;
-    margin-top: 4rem;
-    padding: 2.5rem;
-    box-sizing: border-box;
-    border-radius: 999rem;
-    background-color: rgba(8, 15, 28, 0.92);
-    border-width: 1.5rem;
-    border-style: solid;
-    overflow: hidden;
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-}
-
+.undoPauseBtn { background-color: #284358; color: #e8f5ff; }
+.undoPauseBtn:hover { background-color: #375b70; }
+.undoStopBtn { background-color: #512e38; color: #ffb8b0; }
+.undoStopBtn:hover { background-color: #733e48; }
+.undoSkippedNote { font-size: 11rem; color: #ffce87; margin-top: 5rem; }
 .undoProgressTrack {
-    border-color: rgba(174, 206, 255, 0.74);
-    box-shadow: inset 0 2rem 5rem rgba(0, 0, 0, 0.62), 0 0 14rem rgba(164, 152, 255, 0.42);
+    width: 100%; height: 6rem; border-radius: 3rem; overflow: hidden;
+    background-color: #2c4456; margin-top: 9rem;
 }
-
-.undoProgressTrackPlain {
-    border-color: rgba(110, 168, 224, 0.42);
-    box-shadow: inset 0 2rem 4rem rgba(0, 0, 0, 0.5);
+.undoProgressFill, .undoProgressFillPlain {
+    height: 100%; border-radius: 3rem; background-color: #5ddbc7;
 }
-
-.undoProgressFill,
-.undoProgressFillPlain {
-    position: relative;
-    height: 100%;
-    border-radius: 999rem;
-    overflow: hidden;
-    transition: width 160ms ease-out;
-}
-
 .undoProgressFill {
-    background-color: #7cc4ff;
-    background-image: linear-gradient(
-        90deg,
-        #ff6b8b 0%,
-        #ffc857 22%,
-        #4ce896 45%,
-        #38bdf8 68%,
-        #a855f7 86%,
-        #ff66c4 100%
-    );
-    box-shadow: 0 0 16rem rgba(182, 138, 255, 0.82), 0 0 8rem rgba(96, 220, 255, 0.72);
-}
-
-.undoProgressFillPlain {
-    background-color: #38bdf8;
-    background-image: linear-gradient(90deg, #2596e8 0%, #38d6c4 100%);
-}
-
-.undoProgressSheen {
-    position: absolute;
-    left: 4rem;
-    right: 4rem;
-    top: 2rem;
-    height: 4rem;
-    border-radius: 999rem;
-    background-color: rgba(255, 255, 255, 0.34);
-    pointer-events: none;
-}
-
-.undoProgressFlowBeam {
-    position: absolute;
-    top: -2rem;
-    bottom: -2rem;
-    width: 42%;
-    left: -42%;
-    background-image: linear-gradient(
-        105deg,
-        rgba(255, 255, 255, 0) 0%,
-        rgba(255, 255, 255, 0.16) 24%,
-        rgba(255, 255, 255, 0.78) 50%,
-        rgba(255, 255, 255, 0.16) 76%,
-        rgba(255, 255, 255, 0) 100%
-    );
-    pointer-events: none;
-}
-
-.undoProgressTipFlare {
-    position: absolute;
-    right: 0;
-    top: 1rem;
-    bottom: 1rem;
-    width: 8rem;
-    border-radius: 999rem;
-    background-color: rgba(255, 255, 255, 0.92);
-    box-shadow: 0 0 10rem rgba(255, 255, 255, 0.95), 0 0 18rem rgba(120, 232, 255, 0.9);
-    pointer-events: none;
-}
-
-.undoProgressParticle {
-    position: absolute;
-    border-radius: 999rem;
-    background-color: #ffffff;
-    pointer-events: none;
-}
-
-.undoProgressTrackParticle {
-    position: absolute;
-    border-radius: 999rem;
-    background-color: rgba(235, 248, 255, 0.85);
-    pointer-events: none;
-}
-
-.undoSkippedNote {
-    margin-bottom: 4rem;
-    font-size: 9.5rem;
-    font-weight: 600;
-    color: #ffe29a;
+    background-image: linear-gradient(90deg, #329bd1 0%, #46d7c5 74%, #bbffdc 100%);
+    transition: width 140ms ease-out;
 }

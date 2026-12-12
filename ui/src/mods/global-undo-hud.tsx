@@ -27,13 +27,17 @@ import {
 import { UndoProgressBanner } from "./undo-progress-banner";
 import {
     formatUndoFinishedSummary,
-    GEMINI_UNDO_ICON,
+    HISTORY_ICON,
     GLOW_ICON,
     renderRichTooltip,
     translateUndoNoticeKey,
     UNDO_ICON,
 } from "./undo-ui";
 import { focusDisabledKey } from "./focus";
+import skyline from "./skyline.svg";
+import focusIcon from "./target.svg";
+import jumpIcon from "./jump.svg";
+import layersIcon from "./layers.svg";
 import styles from "./global-undo-hud.module.scss";
 
 function formatKindLabel(kind: string, t: (id: string, fallback: string) => string): string {
@@ -217,7 +221,7 @@ export function GlobalUndoTopButton(): JSX.Element | null {
             <Tooltip tooltip={renderRichTooltip(tooltipTitle, tooltipDesc)} delayTime={0}>
                 <Button
                     variant="floating"
-                    src={GEMINI_UNDO_ICON}
+                    src={HISTORY_ICON}
                     selected={isActive}
                     focusKey={focusDisabledKey}
                     className={btnClass}
@@ -250,6 +254,7 @@ export function GlobalUndoOverlay(): JSX.Element | null {
     const canFocusIssue = useValue(canFocusIssue$);
     const modConflict = useValue(modConflict$);
     const useCompactToast = globalUndo.undoToastEnabled && !undo.verification;
+    const [showCategories, setShowCategories] = React.useState(true);
     const [visibleToastSeq, setVisibleToastSeq] = React.useState<number>(0);
 
     React.useEffect(() => {
@@ -441,22 +446,23 @@ export function GlobalUndoOverlay(): JSX.Element | null {
         <React.Fragment>
             {globalUndo.panelOpen && (
                 <div className={styles.popoverAnchor}>
-                    <div className={styles.popoverCard}>
+                    <div className={styles.popoverCard} onWheel={(event) => event.stopPropagation()}>
                         <div className={styles.auroraStrip} />
                         <div className={styles.popoverHeader}>
+                            <img className={styles.skyline} src={skyline} alt="" />
                             <div className={styles.popoverTitleRow}>
                                 <div className={styles.headerMedallion}>
-                                    <img src={GEMINI_UNDO_ICON} className={styles.popoverTitleIcon} alt="" />
+                                    <img src={HISTORY_ICON} className={styles.popoverTitleIcon} alt="" />
                                 </div>
                                 <span className={styles.popoverTitleText}>
                                     {t("UndoLastAction.GlobalUndoTitle", "Undo Last Action")}
                                 </span>
-                                <img src={GLOW_ICON} className={styles.titleSparkle} alt="" />
                                 <span className={styles.popoverCountPill}>{undo.historyDepth}</span>
                             </div>
                             <Button
                                 variant="flat"
                                 focusKey={focusDisabledKey}
+                                aria-label={isZh ? "关闭" : "Close"}
                                 className={styles.popoverCloseBtn}
                                 onSelect={() => setGlobalUndoPanelOpen(false)}
                             >
@@ -638,7 +644,7 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                     {globalUndo.history.length === 0 ? (
                                         <div className={styles.historyEmpty}>
                                             <div className={styles.emptyStarRing}>
-                                                <img src={GLOW_ICON} className={styles.emptyStarIcon} alt="" />
+                                                <img src={HISTORY_ICON} className={styles.emptyStarIcon} alt="" />
                                             </div>
                                             <span className={styles.emptyTitleText}>
                                                 {t("UndoLastAction.GlobalUndoEmpty", "No undo steps recorded yet.")}
@@ -704,7 +710,7 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                                                     className={styles.historyJumpBtn}
                                                                     onSelect={() => setConfirmJumpStepId(isConfirmingJump ? -1 : entry.id)}
                                                                 >
-                                                                    ↩
+                                                                    <img className={styles.rowIcon} src={jumpIcon} alt={t("UndoLastAction.GlobalUndoJumpToStepTooltip", "Undo through this entry")} />
                                                                 </Button>
                                                             </Tooltip>
                                                         )}
@@ -722,7 +728,7 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                                                     className={styles.historyFocusBtn}
                                                                     onSelect={() => focusHistoryStep(entry.id)}
                                                                 >
-                                                                    ⌖
+                                                                    <img className={styles.rowIcon} src={focusIcon} alt={t("UndoLastAction.GlobalUndoFocusCameraTooltip", "Focus camera")} />
                                                                 </Button>
                                                             </Tooltip>
                                                         )}
@@ -768,12 +774,14 @@ export function GlobalUndoOverlay(): JSX.Element | null {
 
                             <div className={styles.trackingSection}>
                                 <div className={styles.trackingHeader}>
-                                    <div className={styles.trackingTitleGroup}>
-                                        <img src={GLOW_ICON} className={styles.trackingStarIcon} alt="" />
+                                    <Button variant="flat" focusKey={focusDisabledKey} className={styles.trackingTitleGroup}
+                                        aria-expanded={showCategories} onSelect={() => setShowCategories(open => !open)}>
+                                        <img src={layersIcon} className={styles.trackingStarIcon} alt="" />
                                         <span className={styles.trackingLabel}>
                                             {t("UndoLastAction.GlobalUndoTrackingLabel", "Tracking")}
                                         </span>
-                                    </div>
+                                        <span className={styles.foldIndicator}>{showCategories ? "−" : "+"}</span>
+                                    </Button>
                                     <div className={styles.trackingRightGroup}>
                                         <Button
                                             variant="flat"
@@ -802,7 +810,7 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                         </Button>
                                     </div>
                                 </div>
-                                <div className={styles.chipRow}>
+                                {showCategories && <div className={styles.chipRow}>
                                     {categoryToggleSpecs.map((spec) => (
                                         <Button
                                             key={spec.key}
@@ -815,7 +823,7 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                                             <span>{spec.label}</span>
                                         </Button>
                                     ))}
-                                </div>
+                                </div>}
                             </div>
                         </div>
 
@@ -823,9 +831,10 @@ export function GlobalUndoOverlay(): JSX.Element | null {
                             <span className={styles.hotkeyHintFooter}>
                                 {isZh ? "右键顶部图标快速撤回" : "Right-click top icon to undo"}
                             </span>
-                            <span className={styles.keycapPill}>
-                                {globalUndo.redoEnabled ? "Ctrl+Z / Ctrl+Y" : "Ctrl+Z"}
-                            </span>
+                            <div className={styles.keyCluster}>
+                                <span className={styles.keycapPill}>Ctrl+Z</span>
+                                {globalUndo.redoEnabled && <span className={styles.keycapPill}>Ctrl+Y</span>}
+                            </div>
                         </div>
                     </div>
                 </div>
