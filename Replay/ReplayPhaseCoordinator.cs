@@ -233,6 +233,7 @@ namespace UndoLastAction
             ClearFinishedNotice();
             m_CaptureFailedCount = 0;
 
+            m_EntityRemaps.BeginVerification(top.DeletedSnapshot?.OperationId ?? $"step-{top.StepId}");
             m_ActiveTx = top;
             m_ActiveIsRedo = isRedo;
             bool recordInverse = isRedo || (Mod.Settings == null || Mod.Settings.EnableRedo);

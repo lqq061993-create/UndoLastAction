@@ -636,10 +636,12 @@ namespace UndoLastAction
                         case UndoOperationKind.Area:
                             valid = ValidPrefab<AreaData>(em, op.Area.Prefab) &&
                                     EmitAreaRecord(em, ecb, op.Area, op.HasOwner, owner);
+                            if (valid && op.Area.Original != Entity.Null && op.Area.Nodes != null && op.Area.Nodes.Length > 0)
+                                Remaps?.ExpectArea(op.Area.Original, op.Area.Prefab, op.Area.Seed, op.Area.Nodes[0].m_Position,
+                                    owner: op.HasOwner ? owner : op.Area.LiveOwner);
                             if (valid && !op.HasOwner && op.Area.LiveOwner == Entity.Null && op.Area.Original != Entity.Null &&
                                 op.Area.Nodes != null && op.Area.Nodes.Length > 0)
                             {
-                                Remaps?.ExpectArea(op.Area.Original, op.Area.Prefab, op.Area.Seed, op.Area.Nodes[0].m_Position);
                                 snap.EmittedRootRecords.Add(new CreatedEntityRecord
                                 {
                                     Entity = op.Area.Original,

@@ -8,6 +8,7 @@ export const optUndoFx$ = bindValue<boolean>(GROUP, "optUndoFx", false);
 export const compatCanUndo$ = bindValue<boolean>(GROUP, "compatCanUndo", true);
 export const undoBusy$ = bindValue<boolean>(GROUP, "undoBusy", false);
 export const undoNotice$ = bindValue<string>(GROUP, "undoNotice", "");
+export const restoreVerification$ = bindValue<string>(GROUP, "restoreVerification", "");
 export const undoFinishedNotice$ = bindValue<string>(GROUP, "undoFinishedNotice", "");
 export const canUndo$ = bindValue<boolean>(GROUP, "canUndo", false);
 export const undoInProgress$ = bindValue<boolean>(GROUP, "undoInProgress", false);
@@ -204,6 +205,7 @@ export function useUndoState() {
     return {
         busy: useValue(undoBusy$),
         notice: useValue(undoNotice$),
+        verification: useValue(restoreVerification$),
         finishedNotice: useValue(undoFinishedNotice$),
         canUndo: useValue(canUndo$),
         compatCanUndo: useValue(compatCanUndo$),

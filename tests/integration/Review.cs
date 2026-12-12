@@ -45,9 +45,10 @@ internal static partial class HarnessProgram
         LostHost();
         EmptyCoverageAndHostReplacement();
         if (bridgeOnly) return Summary();
+        BridgeTrial("seventeen");
         foreach (string kind in new[] { "baseline", "interleaved", "redoGap", "jumpGap", "stopGap", "history", "stop", "pausedRedo" })
             HistoryTrial(kind);
-        foreach (string mode in new[] { "switch", "definition", "unrelated", "late", "isolated", "route", "wrongRoute" }) TempScope(mode);
+        foreach (string mode in new[] { "switch", "definition", "unrelated", "late", "isolated", "route", "wrongRoute", "driveway", "foreignEdge", "wrongCurve" }) TempScope(mode);
         return Summary();
     }
     private static int Summary()
@@ -75,7 +76,7 @@ internal static partial class HarnessProgram
             table["recordBatch"] = (Action<World, string, int, IReadOnlyCollection<Entity>>)((w, id, n, items) =>
             {
                 batches++;
-                if (kind == "recordFault" && batches == 2) throw new Exception("test: second batch");
+                if ((kind == "recordFault" || kind == "seventeen") && batches == 2) throw new Exception("test: second batch");
                 record(w, id, n, items);
             });
             table["notifyReset"] = (Action<World, string, string>)((w, id, reason) =>
@@ -95,6 +96,21 @@ internal static partial class HarnessProgram
             if (kind == "creature") em.AddComponentData(v, new Game.Creatures.Creature());
             else em.AddComponentData(v, new Game.Vehicles.Vehicle());
             Entity[] items = (kind == "vehicle" || kind == "creature") ? new[] { v } : kind == "mixed" ? new[] { a, v } : new[] { a, b };
+            if (kind == "seventeen")
+            {
+                items = Enumerable.Range(1, 17).Select(i => MakeStaticObject(em, 12000 + i, prefab, new float3(i, 0, 0))).ToArray();
+                var approval = session.Prepare(world, em, "audit17", 8, items, items, items, false, new B.PartialUndoGateState(), false);
+                RequireSetup(approval.CanDelete && approval.CapturedCount == 17, "full 17 entry estimate");
+                session.Record(world, items.Take(8).ToArray());
+                session.Record(world, items.Skip(8).Take(8).ToArray());
+                bool stop = session.CheckBeforeWrite(world) != null;
+                bool savedAll = session.Finish(world, "record_failed");
+                var snapshot = history.PeekTopTransaction()?.DeletedSnapshot;
+                Expect("history-prefix", stop && !savedAll && finishArg == 2 && session.SavedCount == 8 &&
+                    session.HistoryState == "partial" && snapshot?.TotalCount == 8 && snapshot.OperationId == "audit17",
+                    $"batches={batches} saved={session.SavedCount} history={snapshot?.TotalCount} operation={snapshot?.OperationId}");
+                return;
+            }
             RequireSetup(client.QueryStatus(world).CanRecordBulkDelete, "bridge connection");
             var p = session.Prepare(world, em, "audit", 7, items, items, items, false, new B.PartialUndoGateState(), false);
             bool blocked = false, settled = true;
@@ -346,6 +362,23 @@ internal static partial class HarnessProgram
                 em.Buffer(own, new Game.Routes.RouteWaypoint { m_Waypoint = first });
                 em.AddComponentData(first, new Game.Routes.Position { m_Position = new float3(mode == "route" ? 4 : 44, 0, 5) });
             }
+            if (mode == "driveway" || mode == "foreignEdge" || mode == "wrongCurve")
+            {
+                var edge = em.Make(52006);
+                var roadPrefab = em.Make(52007);
+                var path = new Colossal.Mathematics.Bezier4x3(float3.zero, new float3(1), new float3(2), new float3(3));
+                em.Set(edge, new Temp { m_Cost = 20, m_Flags = TempFlags.Create });
+                em.Set(edge, new Game.Net.Edge());
+                em.Set(edge, new Game.Net.Curve { m_Bezier = path });
+                em.Set(edge, new Game.Prefabs.PrefabRef { m_Prefab = roadPrefab });
+                if (mode != "foreignEdge") em.Buffer(own, new Game.Net.SubNet { m_SubNet = edge });
+                var c = em.Make(52008);
+                em.Set(c, new UndoRestoreCarrier { Frame = UnityEngine.Time.frameCount });
+                em.Set(c, new CreationDefinition { m_Prefab = roadPrefab });
+                em.Set(c, new OwnerDefinition { m_Prefab = prefab, m_Position = new float3(10, 0, 5), m_Rotation = quaternion.identity });
+                if (mode == "wrongCurve") path.d.x++;
+                em.Set(c, new NetCourse { m_Curve = path });
+            }
             var unrelated = em.Make(52003);
             if (mode == "unrelated") em.AddComponentData(unrelated, new Temp { m_Cost = 987, m_Value = 654, m_Flags = TempFlags.Modify });
             em.AddComponentData(unrelated, new Warning());
@@ -354,7 +387,7 @@ internal static partial class HarnessProgram
             if (mode == "switch") tools.activeTool = new ToolBaseSystem { toolID = "Net Tool" };
             UnityEngine.Time.frameCount++;
             sys.UpdateForTest();
-            bool ok = mode == "isolated" || mode == "route";
+            bool ok = mode == "isolated" || mode == "route" || mode == "driveway";
             bool untouched = mode != "unrelated" || (em.GetComponentData<Temp>(unrelated).m_Cost == 987 &&
                 em.GetComponentData<Temp>(unrelated).m_Value == 654);
             bool warning = em.HasComponent<Warning>(unrelated), error = em.HasComponent<Error>(unrelated);

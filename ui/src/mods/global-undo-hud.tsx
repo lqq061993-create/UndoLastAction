@@ -244,6 +244,7 @@ export function GlobalUndoOverlay(): JSX.Element | null {
     const isPaused = undo.busy && !undo.inProgress;
     const isCleanSuccessNotice =
         undo.finishedNotice === "UndoSubmitted" || undo.finishedNotice === "RedoSubmitted";
+    const useCompactToast = globalUndo.undoToastEnabled && !undo.verification;
     const [visibleToastSeq, setVisibleToastSeq] = React.useState<number>(0);
 
     React.useEffect(() => {
@@ -263,7 +264,7 @@ export function GlobalUndoOverlay(): JSX.Element | null {
         !globalUndo.panelOpen &&
         !undo.inProgress &&
         !isPaused &&
-        globalUndo.undoToastEnabled &&
+        useCompactToast &&
         visibleToastSeq > 0 &&
         visibleToastSeq === globalUndo.toastSeq &&
         (!undo.finishedNotice || isCleanSuccessNotice);
@@ -271,7 +272,7 @@ export function GlobalUndoOverlay(): JSX.Element | null {
     const showStandaloneFloating =
         canUse &&
         !globalUndo.panelOpen &&
-        (undo.inProgress || isPaused || (!!undo.finishedNotice && !(globalUndo.undoToastEnabled && isCleanSuccessNotice)));
+        (undo.inProgress || isPaused || (!!undo.finishedNotice && !(useCompactToast && isCleanSuccessNotice)));
 
     React.useEffect(() => {
         if (!canUse) return;
@@ -342,12 +343,12 @@ export function GlobalUndoOverlay(): JSX.Element | null {
         if (!canUse || undo.inProgress || isPaused || !isCleanSuccessNotice) {
             return;
         }
-        const delayMs = !globalUndo.panelOpen && globalUndo.undoToastEnabled ? 2000 : 3500;
+        const delayMs = !globalUndo.panelOpen && useCompactToast ? 2000 : 3500;
         const timer = window.setTimeout(() => {
             dismissUndoNotice();
         }, delayMs);
         return () => window.clearTimeout(timer);
-    }, [canUse, globalUndo.panelOpen, globalUndo.undoToastEnabled, undo.inProgress, isPaused, isCleanSuccessNotice]);
+    }, [canUse, globalUndo.panelOpen, useCompactToast, undo.inProgress, isPaused, isCleanSuccessNotice, globalUndo.toastSeq]);
 
     if (!canUse) {
         return null;

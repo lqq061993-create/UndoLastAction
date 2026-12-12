@@ -16,7 +16,7 @@ namespace UndoLastAction
             EntityManager em,
             RouteWaypointSnapshot[] source,
             EntityRemapTable remaps,
-            Entity owningRoute,
+            Entity owningRoute, Entity routeId,
             out List<WaypointDefinition> definitions,
             out RouteWaypointSnapshot[] resolvedSnapshots)
         {
@@ -34,6 +34,7 @@ namespace UndoLastAction
                 RouteWaypointSnapshot wp = source[i];
                 if (!math.all(math.isfinite(wp.Position)))
                 {
+                    remaps.OmitStop(routeId, i + 1);
                     continue;
                 }
 
@@ -43,9 +44,11 @@ namespace UndoLastAction
                     Entity candidate = remaps != null
                         ? remaps.Resolve(em, wp.ConnectedEntity, wp.ConnectedPrefab)
                         : wp.ConnectedEntity;
-                    if (!IsAlivePermanent(em, candidate))
+                    if (!IsAlivePermanent(em, candidate) || (wp.ConnectedPrefab != Entity.Null &&
+                        (!em.HasComponent<PrefabRef>(candidate) ||
+                         em.GetComponentData<PrefabRef>(candidate).m_Prefab != wp.ConnectedPrefab)))
                     {
-                        // Stop was demolished since capture; skip this stop gracefully rather than crashing.
+                        remaps.OmitStop(routeId, i + 1);
                         continue;
                     }
                     conn = candidate;
@@ -183,7 +186,7 @@ namespace UndoLastAction
                         return;
                     }
 
-                    if (!ResolveRouteWaypoints(em, rec.TargetWaypoints, remaps, target,
+                    if (!ResolveRouteWaypoints(em, rec.TargetWaypoints, remaps, target, rec.RouteEntity,
                             out List<WaypointDefinition> defs, out RouteWaypointSnapshot[] resolvedTarget))
                     {
                         skipped = true;
@@ -205,6 +208,7 @@ namespace UndoLastAction
                     }
                     ecb.AddComponent<Updated>(carrier);
 
+                    remaps.ExpectRoute(target, rec.Prefab, resolvedTarget, inPlace: true);
                     if (inverseTx != null)
                     {
                         inverseTx.RouteChanges.Add(new RouteChangeRecord
@@ -234,7 +238,7 @@ namespace UndoLastAction
                         return;
                     }
 
-                    if (!ResolveRouteWaypoints(em, rec.TargetWaypoints, remaps, Entity.Null,
+                    if (!ResolveRouteWaypoints(em, rec.TargetWaypoints, remaps, Entity.Null, rec.RouteEntity,
                             out List<WaypointDefinition> defs, out RouteWaypointSnapshot[] resolvedTarget))
                     {
                         skipped = true;
@@ -265,7 +269,7 @@ namespace UndoLastAction
 
                     if (rec.RouteEntity != Entity.Null)
                     {
-                        remaps.ExpectRoute(rec.RouteEntity, rec.Prefab, resolvedTarget[0].Position);
+                        remaps.ExpectRoute(rec.RouteEntity, rec.Prefab, resolvedTarget);
                     }
 
                     if (inverseTx != null)

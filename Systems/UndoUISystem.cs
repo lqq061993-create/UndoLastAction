@@ -14,6 +14,7 @@ namespace UndoLastAction
         private ValueBinding<bool> m_UndoBusyBinding;
         private ValueBinding<string> m_UndoNoticeBinding;
         private ValueBinding<string> m_UndoFinishedNoticeBinding;
+        private ValueBinding<string> m_RestoreVerification;
         private ValueBinding<bool> m_CanUndoBinding;
         private ValueBinding<bool> m_UndoInProgressBinding;
         private ValueBinding<int> m_UndoNextCountBinding;
@@ -87,6 +88,7 @@ namespace UndoLastAction
             AddBinding(m_CompatCanUndoBinding = new ValueBinding<bool>(Group, "compatCanUndo", false));
             AddBinding(m_UndoBusyBinding = new ValueBinding<bool>(Group, "undoBusy", false));
             AddBinding(m_UndoNoticeBinding = new ValueBinding<string>(Group, "undoNotice", ""));
+            AddBinding(m_RestoreVerification = new ValueBinding<string>(Group, "restoreVerification", ""));
             AddBinding(m_UndoFinishedNoticeBinding = new ValueBinding<string>(Group, "undoFinishedNotice", ""));
             AddBinding(m_CanUndoBinding = new ValueBinding<bool>(Group, "canUndo", false));
             AddBinding(m_UndoInProgressBinding = new ValueBinding<bool>(Group, "undoInProgress", false));
@@ -200,6 +202,14 @@ namespace UndoLastAction
             int undoTotal = undoBusy ? undoUi.ActiveTotalCount : 0;
             string undoNotice = undoUi.Notice ?? string.Empty;
             string undoFinishedNotice = undoUi.FinishedNotice ?? string.Empty;
+            string verification = canUse && undoFinishedNotice.Length > 0 ? replay.History.Remaps.Verification : string.Empty;
+            if (verification.Length > 0 && (undoFinishedNotice == "UndoSubmitted" || undoFinishedNotice == "RedoSubmitted" ||
+                undoFinishedNotice == "UndoSubmittedPartial" || undoFinishedNotice == "RedoSubmittedPartial"))
+            {
+                if (replay.History.Remaps.HasPending) undoFinishedNotice = "RestoreChecking";
+                else if (replay.History.Remaps.NeedsReview) undoFinishedNotice = "RestoreReview";
+            }
+            m_RestoreVerification.Update(verification);
             int undoNotCaptured = undoUi.NotCapturedCount;
             int undoHistoryDepth = undoUi.HistoryDepth;
             bool undoZeroMatch = undoUi.ZeroMatch;

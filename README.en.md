@@ -4,18 +4,20 @@
 
 # Undo Last Action (Beta) · 撤回上一步（测试版）
 
-**Standalone Global Undo & Redo Mod for *Cities: Skylines II* · v0.1.1**<br>
+**Standalone Global Undo & Redo Mod for *Cities: Skylines II* · v0.1.2**<br>
 **Pure ECS Architecture · Zero Harmony Patching · Native Pipeline Replay**
 
 [Paradox Mods (ID: 171545)](https://mods.paradoxplaza.com/mods/171545/Windows) · [Forum Feedback](https://forum.paradoxplaza.com/forum/threads/undo-last-action-beta-0-1-feedback.1954926/) · [简体中文说明](README.md)
 
 </div>
 
-## 0.1.1 beta
+## 0.1.2 development source
 
-[GitHub test build](https://github.com/lqq061993-create/UndoLastAction/releases/tag/v0.1.1) · [Test checklist and roadmap in Chinese](NEXT.md)
+[Previous 0.1.1 test build](https://github.com/lqq061993-create/UndoLastAction/releases/tag/v0.1.1) · [Test checklist and roadmap in Chinese](NEXT.md)
 
-Jump-to-step reserves the selected steps. Extra undo and redo commands cannot move the target. Stopping before the first write preserves history. The list displays up to 20 entries. If you use BulkDelete, update both mods to 0.1.1.
+The HUD distinguishes submitted commands from verified targets. It flags an unresolved entrance, road endpoint or route stop by object ID. A driveway without an owner needs both a building reference and a matching creation request. BulkDelete and this mod share an operation ID in the local logs.
+
+The 0.1.2 source has been tested offline. A game-assembly build and in-game tests are pending. The linked ZIP is for 0.1.1.
 
 Finish other tool previews before restoring buildings or transport lines. If a preview cannot be attributed to this restore, replay stops. Check the city and history before retrying. Earlier batches may already have taken effect. Use a copy of your save.
 
@@ -29,7 +31,7 @@ Finish other tool previews before restoring buildings or transport lines. If a p
 >
 > **2. AI-Assisted Creation & Beta Risk Notice**  
 > All C# code, React/Cohtml UI, automated tests, preview artwork, and documentation in this mod were created with **AI collaboration (Gemini / GPT)**.  
-> This is an early **v0.1.1 Beta** release — please **back up important saves** before testing. Static asset undo submits native rebuild requests and **does not restore simulation state** (households, jobs, economy, vehicles, or citizens). Always rely on save games for critical rollbacks.
+> This is a **v0.1.2 development** snapshot — please **back up important saves** before testing. Static asset undo submits native rebuild requests and **does not restore simulation state** (households, jobs, economy, vehicles, or citizens). Always rely on save games for critical rollbacks.
 
 ---
 
@@ -83,7 +85,7 @@ Finish other tool previews before restoring buildings or transport lines. If a p
 Requires Windows, PowerShell 7 (`pwsh`), .NET SDK, Node.js, and a local *Cities: Skylines II* (`1.7.0f1`) installation:
 
 ```powershell
-# Full release gate: C# build -> React HUD bundle -> Cecil symbol & zero-Harmony verification -> PolicyTests + 104 ECS scenarios -> Hash check
+# Full release gate: C# build -> React HUD bundle -> Cecil symbol & zero-Harmony verification -> PolicyTests + 107 ECS scenarios -> Hash check
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\release_check.ps1 -GameInstallDir "D:\Steam\steamapps\common\Cities Skylines II"
 
 # Deploy locally (close the game first)

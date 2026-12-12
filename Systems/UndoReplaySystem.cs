@@ -270,7 +270,7 @@ namespace UndoLastAction
                 !History.Remaps.HasPending && !m_Refresh.HasPending && !m_Cleanup.HasPending &&
                 m_LastWriteFrame != frame)
             {
-                if (CanStartStep && History.PeekTopTransaction()?.StepId == m_BatchSteps.Peek() &&
+                if (!History.Remaps.NeedsReview && CanStartStep && History.PeekTopTransaction()?.StepId == m_BatchSteps.Peek() &&
                     History.StartOrResumeUndo(SelectedCategories, Snapshots))
                 {
                     m_BatchSteps.Dequeue();
@@ -426,14 +426,15 @@ namespace UndoLastAction
             for (int i = 0; i < temps.Length; i++)
             {
                 Entity e = temps[i];
-                if (EntityManager.HasComponent<Owner>(e)) continue;
+                if (EntityManager.HasComponent<Owner>(e) ||
+                    (EntityManager.HasComponent<Game.Net.Edge>(e) && EntityManager.HasComponent<Game.Net.Curve>(e))) continue;
                 Temp temp = EntityManager.GetComponentData<Temp>(e);
                 Entity match = Entity.Null;
                 for (int j = 0; j < carriers.Length; j++)
                 {
                     Entity carrier = carriers[j];
                     if (EntityManager.GetComponentData<UndoRestoreCarrier>(carrier).Frame != m_TempEmitFrame ||
-                        !MatchesPreview(carrier, e, temp)) continue;
+                        EntityManager.HasComponent<OwnerDefinition>(carrier) || !MatchesPreview(carrier, e, temp)) continue;
                     if (match != Entity.Null) return false;
                     match = carrier;
                 }
@@ -441,17 +442,73 @@ namespace UndoLastAction
                 roots.Add(e);
             }
 
+            // Some generated driveways have no Owner yet. Require a direct SubNet reference
+            // from a verified building AND one exact, owner-qualified course from this frame.
+            var driveways = new HashSet<Entity>();
+            for (int i = 0; i < temps.Length; i++)
+            {
+                Entity e = temps[i];
+                if (roots.Contains(e) || EntityManager.HasComponent<Owner>(e)) continue;
+                if (!MatchesDriveway(e, roots, carriers, matched)) return false;
+                driveways.Add(e);
+            }
+            roots.UnionWith(driveways);
             // A child must be owned by a confirmed root, never merely close to the building.
             for (int i = 0; i < temps.Length; i++)
             {
                 Entity e = temps[i];
                 for (int depth = 0; !roots.Contains(e); depth++)
                 {
-                    if (depth >= 8 || !EntityManager.HasComponent<Owner>(e)) return false;
+                    if (depth >= 32 || e == Entity.Null || !EntityManager.Exists(e) ||
+                        !EntityManager.HasComponent<Temp>(e) || EntityManager.HasComponent<Deleted>(e) ||
+                        !EntityManager.HasComponent<Owner>(e)) return false;
                     e = EntityManager.GetComponentData<Owner>(e).m_Owner;
                 }
             }
             return roots.Count > 0;
+        }
+
+        private bool MatchesDriveway(Entity edge, HashSet<Entity> roots, NativeArray<Entity> carriers, HashSet<Entity> matched)
+        {
+            Temp temp = EntityManager.GetComponentData<Temp>(edge);
+            if (temp.m_Original != Entity.Null || (temp.m_Flags & TempFlags.Create) == 0 ||
+                (temp.m_Flags & (TempFlags.Delete | TempFlags.Modify | TempFlags.Replace)) != 0 ||
+                !EntityManager.HasComponent<Game.Net.Edge>(edge) || !EntityManager.HasComponent<Game.Net.Curve>(edge) ||
+                !EntityManager.HasComponent<Game.Prefabs.PrefabRef>(edge)) return false;
+            Entity building = Entity.Null;
+            foreach (Entity root in roots)
+            {
+                if (!EntityManager.HasComponent<Game.Buildings.Building>(root) ||
+                    !EntityManager.HasBuffer<Game.Net.SubNet>(root)) continue;
+                var subs = EntityManager.GetBuffer<Game.Net.SubNet>(root, true);
+                for (int j = 0; j < subs.Length; j++)
+                {
+                    if (subs[j].m_SubNet != edge) continue;
+                    if (building != Entity.Null) return false;
+                    building = root;
+                }
+            }
+            if (building == Entity.Null) return false;
+            var tr = EntityManager.GetComponentData<Game.Objects.Transform>(building);
+            var curve = EntityManager.GetComponentData<Game.Net.Curve>(edge).m_Bezier;
+            Entity match = Entity.Null;
+            for (int j = 0; j < carriers.Length; j++)
+            {
+                Entity c = carriers[j];
+                if (EntityManager.GetComponentData<UndoRestoreCarrier>(c).Frame != m_TempEmitFrame ||
+                    !EntityManager.HasComponent<OwnerDefinition>(c) || !EntityManager.HasComponent<NetCourse>(c)) continue;
+                var def = EntityManager.GetComponentData<CreationDefinition>(c);
+                var owner = EntityManager.GetComponentData<OwnerDefinition>(c);
+                var path = EntityManager.GetComponentData<NetCourse>(c).m_Curve;
+                if (def.m_Original != Entity.Null ||
+                    def.m_Prefab != EntityManager.GetComponentData<Game.Prefabs.PrefabRef>(edge).m_Prefab ||
+                    owner.m_Prefab != EntityManager.GetComponentData<Game.Prefabs.PrefabRef>(building).m_Prefab ||
+                    !owner.m_Position.Equals(tr.m_Position) || !owner.m_Rotation.Equals(tr.m_Rotation) ||
+                    !curve.a.Equals(path.a) || !curve.b.Equals(path.b) || !curve.c.Equals(path.c) || !curve.d.Equals(path.d)) continue;
+                if (match != Entity.Null) return false;
+                match = c;
+            }
+            return match != Entity.Null && matched.Add(match);
         }
 
         private bool MatchesPreview(Entity carrier, Entity e, Temp temp)

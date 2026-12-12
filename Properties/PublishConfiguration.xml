@@ -22,7 +22,7 @@ Paradox 论坛 [讨论与反馈](https://forum.paradoxplaza.com/forum/threads/un
   <Thumbnail Value="Properties/Thumbnail.png" />
   <Tag Value="Code Mod" />
   <ForumLink Value="https://forum.paradoxplaza.com/forum/threads/undo-last-action-beta-0-1-feedback.1954926/" />
-  <ModVersion Value="0.1.1" />
+  <ModVersion Value="0.1.2" />
   <GameVersion Value="1.7*" />
-  <ChangeLog>0.1.1 测试版。修复多步撤回越界、首次写入前停止丢记录、历史显示不全和暂停重做时的快捷键状态。建筑与线路恢复遇到混合预览会停止。批量拆除预检会提示无法恢复的移动对象。</ChangeLog>
+  <ChangeLog>0.1.2 测试版。回放后核对建筑入口、道路端点和线路站点。附属道路须同时匹配建筑引用和创建请求。精简预检，记录联动操作编号。</ChangeLog>
 </Publish>

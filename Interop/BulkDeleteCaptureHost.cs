@@ -18,6 +18,9 @@ namespace UndoLastAction
         private (string operation, int revision, int moving) m_Preflight;
         private string m_Ticket;
         private string m_Operation;
+        private int m_Expected, m_Missed;
+        private static string GameBuild => Compatibility.DetectedMvid == Compatibility.VerifiedGameMvid
+            ? Compatibility.VerifiedGameVersion : "unknown/" + Compatibility.DetectedMvid;
         private Func<World, bool> m_ExternalBusy;
         private bool m_Disposed;
         private int m_LastSubmissionFrame = -1;
@@ -59,7 +62,7 @@ namespace UndoLastAction
                 return (false, 0, 0, new int[6], "UndoInvalidCapture");
             var estimate = new SnapshotReplay();
             var plan = CreatePlan(null, plannedSubmitted, plannedAffected);
-            bool partial = estimate.PrepareBatchedCapture(manager, plan);
+            bool partial = estimate.PrepareBatchedCapture(manager, plan, estimateOnly: true);
             var coverage = estimate.GetPreparedCoverage();
             UndoCategoryCounts missed = coverage.uncaptured;
             // Only explicitly selected traffic counts. A depot's incidental vehicles are not extra choices.
@@ -102,6 +105,8 @@ namespace UndoLastAction
             m_History.FlushOpenStroke();
             m_PlannedSubmitted = plan.Submitted;
             m_Operation = string.IsNullOrEmpty(operation) ? "Bulk Delete" : operation;
+            m_Expected = coverage.captured;
+            m_Missed = missed;
             m_Ticket = Guid.NewGuid().ToString("N");
             return (true, m_Ticket, partial, coverage.captured, missed, string.Empty);
         }
@@ -109,13 +114,14 @@ namespace UndoLastAction
         public void RecordBatch(World world, string ticketId, int batchSequence, IReadOnlyCollection<Entity> submitted)
         {
             if (!Matches(world, ticketId) || submitted == null || submitted.Count == 0 ||
-                batchSequence < 0 || !m_Batches.Add(batchSequence)) return;
+                batchSequence < 0 || m_Batches.Contains(batchSequence)) return;
 
             m_LastSubmissionFrame = UnityEngine.Time.frameCount;
             var confirmed = new HashSet<Entity>(submitted);
             var roots = new HashSet<Entity>(confirmed);
             roots.IntersectWith(m_PlannedSubmitted);
             m_Capture.RecordSubmittedBatch(world.EntityManager, CreatePlan(roots, confirmed, null), frozenOnly: true);
+            m_Batches.Add(batchSequence);
         }
 
         public (bool pushedHistory, int capturedTotal, int uncapturedTotal) FinalizeCapture(
@@ -124,11 +130,23 @@ namespace UndoLastAction
             if (!Matches(world, ticketId)) return default;
             SnapshotReplay.DetachedSnapshot snapshot = m_Capture.FinalizeDeferredCaptureDetached();
             string operation = m_Operation;
+            int received = m_Batches.Count;
             ClearTicket();
-            if (snapshot == null) return default;
-            snapshot.OperationId = ticketId;
-            m_History.PushBulkDelete(snapshot, operation);
-            return (snapshot.TotalCount > 0, snapshot.TotalCount, snapshot.NotCaptured.Total);
+            bool pushed = false;
+            try
+            {
+                if (snapshot == null) return default;
+                snapshot.OperationId = operation;
+                m_History.PushBulkDelete(snapshot, operation);
+                pushed = snapshot.TotalCount > 0 && ReferenceEquals(m_History.PeekTopTransaction()?.DeletedSnapshot, snapshot);
+                return (pushed, pushed ? snapshot.TotalCount : 0, snapshot.NotCaptured.Total);
+            }
+            finally
+            {
+                StatusLogger.Write($"[State: capture-end, Operation: {operation}, Game: {GameBuild}, " +
+                    $"Batches: {received}/{batchCount}, Expected: {m_Expected}, Uncovered: {m_Missed}, " +
+                    $"Recorded: {(pushed ? snapshot.TotalCount : 0)}, Pushed: {pushed}, Reason: {reason}]");
+            }
         }
 
         public void NotifyReset(World world, string ticketId, string reason)

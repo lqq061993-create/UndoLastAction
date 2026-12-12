@@ -58,6 +58,7 @@ namespace UndoLastAction
             public int FrozenTotalWeight;
             public bool FrozenTruncated;
             public UndoCategoryCounts SubmittedSkippedByBudget;
+            public UndoCategoryCounts EstimatedMisses;
 
             public int SubmittedWeightUpToTier(int tier) => tier switch
             {
@@ -108,11 +109,11 @@ namespace UndoLastAction
             var buildings = new List<Entity>();
             var areas = new List<Entity>();
             var objects = new List<Entity>();
-            var seen = new HashSet<Entity>();
+            var seen = source is HashSet<Entity> ? null : new HashSet<Entity>();
 
             foreach (Entity entity in source)
             {
-                if (entity == Entity.Null || !seen.Add(entity) || !em.Exists(entity) || em.HasComponent<Deleted>(entity))
+                if (entity == Entity.Null || (seen != null && !seen.Add(entity)) || !em.Exists(entity) || em.HasComponent<Deleted>(entity))
                 {
                     continue;
                 }
@@ -153,7 +154,7 @@ namespace UndoLastAction
             return ClassifyObjectCategory(em, entity);
         }
 
-        public bool PrepareBatchedCapture(EntityManager em, DeletionPlan fullPlan)
+        public bool PrepareBatchedCapture(EntityManager em, DeletionPlan fullPlan, bool estimateOnly = false)
         {
             m_FrozenBatchCapture = null;
             m_DeletionCapture = null;
@@ -173,16 +174,25 @@ namespace UndoLastAction
                 {
                     if (!IsBudgetCaptureRoot(em, entity, fullPlan)) continue;
                     frozen.FrozenTruncated = true;
-                    frozen.SkippedByBudget.Add(entity, BudgetCategory(em, entity));
+                    AssetCategory category = BudgetCategory(em, entity);
+                    if (!estimateOnly) frozen.SkippedByBudget.Add(entity, category);
+                    frozen.EstimatedMisses.Add(category, 1);
                     continue;
                 }
 
                 int cursor = totalWeight;
                 bool localTruncated = false;
-                if (TryCaptureSingleRoot(em, entity, fullPlan, ref cursor, ref localTruncated, out FrozenRootRecord record))
+                if (TryCaptureSingleRoot(em, entity, fullPlan, ref cursor, ref localTruncated,
+                        out FrozenRootRecord record, estimateOnly))
                 {
-                    record.Truncated = localTruncated;
-                    frozen.Roots[entity] = record;
+                    // A preview needs the cursor and omissions only. Successful leaf records
+                    // have no omissions and never need to survive this iteration.
+                    if (!estimateOnly)
+                    {
+                        record.Truncated = localTruncated;
+                        frozen.Roots[entity] = record;
+                    }
+                    if (record != null) CountMisses(ref frozen.EstimatedMisses, record);
                     totalWeight = cursor;
                     if (localTruncated)
                     {
@@ -200,20 +210,21 @@ namespace UndoLastAction
         {
             var frozen = m_FrozenBatchCapture;
             if (frozen == null) return (0, default);
-            var uncaptured = new UndoCategoryCounts();
-            foreach (AssetCategory category in frozen.SkippedByBudget.Values)
-                uncaptured.Add(category, 1);
-            var totals = new UndoSnapshot();
-            int weight = 0;
-            foreach (FrozenRootRecord record in frozen.Roots.Values)
-                AppendCapturedRoot(totals, record, ref weight);
-            uncaptured.Buildings += totals.NotCaptured.Buildings;
-            uncaptured.Networks += totals.NotCaptured.Networks;
-            uncaptured.Areas += totals.NotCaptured.Areas;
-            uncaptured.Trees += totals.NotCaptured.Trees;
-            uncaptured.Props += totals.NotCaptured.Props;
-            uncaptured.Decals += totals.NotCaptured.Decals;
-            return (frozen.FrozenTotalWeight, uncaptured);
+            return (frozen.FrozenTotalWeight, frozen.EstimatedMisses);
+        }
+
+        // Count during the existing scan. Do not allocate a second snapshot just for totals.
+        private static void CountMisses(ref UndoCategoryCounts counts, FrozenRootRecord rec)
+        {
+            if (rec.Kind == UndoOperationKind.Building) counts.Buildings += rec.BuildingChildNotCaptured;
+            if (!rec.Failed) return;
+            switch (rec.Kind)
+            {
+                case UndoOperationKind.Net: counts.Networks++; break;
+                case UndoOperationKind.Area: counts.Areas++; break;
+                case UndoOperationKind.Building: counts.Buildings++; break;
+                case UndoOperationKind.Object: counts.Add(rec.ObjCategory, 1); break;
+            }
         }
 
         public void DiscardPreparedCapture()
@@ -364,7 +375,7 @@ namespace UndoLastAction
             DeletionPlan plan,
             ref int weightCursor,
             ref bool truncated,
-            out FrozenRootRecord record)
+            out FrozenRootRecord record, bool estimateOnly = false)
         {
             record = null;
             if (!em.Exists(entity) || em.HasComponent<Deleted>(entity))
@@ -391,6 +402,7 @@ namespace UndoLastAction
                 if (TryCaptureNetRecord(em, entity, out UndoNetRecord netRec))
                 {
                     weightCursor++;
+                    if (estimateOnly) return true;
                     record = new FrozenRootRecord { Kind = UndoOperationKind.Net, Net = netRec, Weight = 1 };
                     return true;
                 }
@@ -406,6 +418,7 @@ namespace UndoLastAction
                 if (TryCaptureAreaRecord(em, entity, out UndoAreaRecord areaRec, liveOwner))
                 {
                     weightCursor++;
+                    if (estimateOnly) return true;
                     record = new FrozenRootRecord { Kind = UndoOperationKind.Area, Area = areaRec, Weight = 1 };
                     return true;
                 }
@@ -455,6 +468,7 @@ namespace UndoLastAction
                 if (TryCaptureObjectRecord(em, entity, objCategory, out UndoObjectRecord objRec))
                 {
                     weightCursor++;
+                    if (estimateOnly) return true;
                     record = new FrozenRootRecord
                     {
                         Kind = UndoOperationKind.Object,
@@ -475,46 +489,29 @@ namespace UndoLastAction
         private static void AppendCapturedRoot(UndoSnapshot snapshot, FrozenRootRecord rec, ref int recordedWeight)
         {
             if (rec == null) return;
+            CountMisses(ref snapshot.NotCaptured, rec);
+            if (rec.Failed) return;
             switch (rec.Kind)
             {
                 case UndoOperationKind.Net:
-                    if (rec.Failed) snapshot.NotCaptured.Networks++;
-                    else
-                    {
-                        snapshot.Nets.Add(rec.Net);
-                        snapshot.Counts.Networks += rec.Weight;
-                        recordedWeight += rec.Weight;
-                    }
+                    snapshot.Nets.Add(rec.Net);
+                    snapshot.Counts.Networks += rec.Weight;
                     break;
                 case UndoOperationKind.Area:
-                    if (rec.Failed) snapshot.NotCaptured.Areas++;
-                    else
-                    {
-                        snapshot.Areas.Add(rec.Area);
-                        snapshot.Counts.Areas += rec.Weight;
-                        recordedWeight += rec.Weight;
-                    }
+                    snapshot.Areas.Add(rec.Area);
+                    snapshot.Counts.Areas += rec.Weight;
                     break;
                 case UndoOperationKind.Building:
-                    snapshot.NotCaptured.Buildings += rec.BuildingChildNotCaptured;
-                    if (rec.Failed) snapshot.NotCaptured.Buildings++;
-                    else
-                    {
-                        snapshot.Buildings.Add(rec.Building);
-                        snapshot.Counts.Buildings += rec.Weight;
-                        recordedWeight += rec.Weight;
-                    }
+                    snapshot.Buildings.Add(rec.Building);
+                    snapshot.Counts.Buildings += rec.Weight;
                     break;
                 case UndoOperationKind.Object:
-                    if (rec.Failed) snapshot.NotCaptured.Add(rec.ObjCategory, 1);
-                    else
-                    {
-                        snapshot.Objects.Add(rec.Object);
-                        snapshot.Counts.Add(rec.ObjCategory, rec.Weight);
-                        recordedWeight += rec.Weight;
-                    }
+                    snapshot.Objects.Add(rec.Object);
+                    snapshot.Counts.Add(rec.ObjCategory, rec.Weight);
                     break;
+                default: return;
             }
+            recordedWeight += rec.Weight;
         }
 
         private static void AppendSubmittedTier(UndoSnapshot snapshot, List<FrozenRootRecord> records, ref int recordedWeight)
@@ -1274,6 +1271,7 @@ namespace UndoLastAction
             bool hasColorVar = em.HasComponent<MeshColorVariation>(entity);
             byte colorVarNum = hasColorVar ? em.GetComponentData<MeshColorVariation>(entity).m_Number : (byte)0;
 
+            Entity road = em.HasComponent<Building>(entity) ? em.GetComponentData<Building>(entity).m_RoadEdge : Entity.Null;
             rec = new UndoBuildingRecord
             {
                 Original = entity,
@@ -1286,9 +1284,9 @@ namespace UndoLastAction
                 AttachedParent = attachedParent,
                 AttachedInfo = CaptureAttachedRef(em, attachedParent),
                 HasOwnerSubBuffer = hasOwnerSubBuffer,
-                OriginalRoadEdge = em.HasComponent<Building>(entity)
-                    ? em.GetComponentData<Building>(entity).m_RoadEdge
-                    : Entity.Null,
+                OriginalRoadEdge = road,
+                RoadPrefab = road != Entity.Null && em.Exists(road) && em.HasComponent<PrefabRef>(road)
+                    ? em.GetComponentData<PrefabRef>(road).m_Prefab : Entity.Null,
                 Seed = ReadSeed(em, entity, prefab),
                 HasColorVariation = hasColorVar,
                 ColorVariationNumber = colorVarNum,

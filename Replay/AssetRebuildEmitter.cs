@@ -865,7 +865,7 @@ namespace UndoLastAction
             });
             ecb.AddComponent<Updated>(carrier);
             if (!useTempMode) ecb.AddComponent<Deleted>(carrier);
-            Remaps?.ExpectObject(rec.Original, rec.Prefab, rec.Seed, rec.Position, rec.Rotation);
+            Remaps?.ExpectObject(rec.Original, rec.Prefab, rec.Seed, rec.Position, rec.Rotation, attached, true, rec.OriginalRoadEdge, rec.RoadPrefab);
             if (rec.Original != Entity.Null)
             {
                 snapshot.EmittedRootRecords.Add(new CreatedEntityRecord
@@ -981,7 +981,7 @@ namespace UndoLastAction
             });
             ecb.AddComponent<Updated>(carrier);
             ecb.AddComponent<Deleted>(carrier);
-            Remaps?.ExpectObject(rec.Original, rec.Prefab, rec.Seed, rec.Position, rec.Rotation);
+            Remaps?.ExpectObject(rec.Original, rec.Prefab, rec.Seed, rec.Position, rec.Rotation, attached);
             return true;
         }
     }

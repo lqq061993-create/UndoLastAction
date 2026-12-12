@@ -25,7 +25,7 @@ internal static partial class HarnessProgram
     private static int s_Failures;
     private static int s_Checks;
 
-    public static int Main()
+    public static int Main(string[] args)
     {
         Mod.Settings = new Settings(null) { MaxUndoHistorySteps = 20 };
 
@@ -34,6 +34,7 @@ internal static partial class HarnessProgram
             BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
         Array.Fill(tiers, CompatibilityTier.Verified);
 
+        if (Array.IndexOf(args, "--coverage-bench") >= 0) { BenchmarkCoverage(); return 0; }
         Run("scenario 1 (cross-batch, shared junction, no pause)", ScenarioCrossBatchRestoresBothSegments);
         Run("scenario 2 (foreign edge spliced during a pause)", ScenarioExternalSpliceBetweenBatches);
         Run("scenario 3 (resume tolerates its own rebuilt edge)", ScenarioResumeToleratesOwnRebuiltEdge);
@@ -142,9 +143,12 @@ internal static partial class HarnessProgram
         Run("scenario 102 (Jump-to-Step hard brake on mid-queue road conflict and Stop/Pause cancellation)", ScenarioJumpToStepConflictHardBrake);
         Run("scenario 103 (UndoMetadataWatchSystem zero-cost when off, 15-frame debounce, and Route Color/VehicleModel/Modifier Undo-Redo)", ScenarioRouteStyleMetadataWatcherUndoRedo);
         Run("scenario 104 (District Policy & Entity Custom Name Undo-Redo, selection-switch flush, and external drift conflict guard)", ScenarioPolicyAndCustomNameUndoRedo);
+        Run("scenario 105 (verify building ownership and access)", VerifyRebuiltAssets);
+        Run("scenario 106 (verify all route stops)", VerifyRebuiltRoute);
+        Run("scenario 107 (road endpoints and live coverage)", VerifyNetworkAndCoverage);
 
         Console.WriteLine(s_Failures == 0
-            ? "Undo harness: 104 scenarios, " + s_Checks + " checks passed"
+            ? "Undo harness: 107 scenarios, " + s_Checks + " checks passed"
             : "Undo harness: " + s_Failures + " of " + s_Checks + " checks failed");
         return s_Failures == 0 ? 0 : 1;
     }

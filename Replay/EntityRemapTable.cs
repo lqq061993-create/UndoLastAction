@@ -12,7 +12,7 @@ using Unity.Mathematics;
 
 namespace UndoLastAction
 {
-    internal sealed class EntityRemapTable
+    internal sealed partial class EntityRemapTable
     {
         private const int ObservationFrames = 4;
 
@@ -30,6 +30,10 @@ namespace UndoLastAction
             internal int SubmittedFrame;
             internal Entity Candidate;
             internal bool Ambiguous;
+            internal Entity Owner, Attached, Road, RoadPrefab;
+            internal bool Building, InPlace;
+            internal RouteWaypointSnapshot[] Waypoints;
+            internal int Stop;
         }
 
         private readonly List<Request> m_Pending = new List<Request>();
@@ -38,11 +42,13 @@ namespace UndoLastAction
 
         internal bool HasPending => m_Pending.Count > 0;
 
-        internal void ExpectObject(Entity original, Entity prefab, int seed, float3 position, quaternion rotation)
+        internal void ExpectObject(Entity original, Entity prefab, int seed, float3 position, quaternion rotation,
+            Entity attached = default, bool building = false, Entity road = default, Entity roadPrefab = default)
         {
             if (original == Entity.Null) return;
             m_Pending.Add(new Request { Original = original, Prefab = prefab, Seed = unchecked((ushort)seed),
-                Position = position, Rotation = rotation, SubmittedFrame = UnityEngine.Time.frameCount });
+                Position = position, Rotation = rotation, Attached = attached, Building = building, Road = road, RoadPrefab = roadPrefab,
+                SubmittedFrame = UnityEngine.Time.frameCount });
         }
 
         internal void ExpectNet(Entity original, Entity prefab, int seed, Bezier4x3 curve)
@@ -52,7 +58,7 @@ namespace UndoLastAction
                 Course = curve, SubmittedFrame = UnityEngine.Time.frameCount });
         }
 
-        internal void ExpectArea(Entity original, Entity prefab, int seed, float3 firstNodePos, Policy[] policies = null)
+        internal void ExpectArea(Entity original, Entity prefab, int seed, float3 firstNodePos, Policy[] policies = null, Entity owner = default)
         {
             if (original == Entity.Null) return;
             m_Pending.Add(new Request
@@ -62,19 +68,20 @@ namespace UndoLastAction
                 Seed = unchecked((ushort)seed),
                 Position = firstNodePos,
                 IsArea = true,
-                AreaPolicies = policies,
+                AreaPolicies = policies, Owner = owner,
                 SubmittedFrame = UnityEngine.Time.frameCount,
             });
         }
 
-        internal void ExpectRoute(Entity original, Entity prefab, float3 firstWaypointPos)
+        internal void ExpectRoute(Entity original, Entity prefab, RouteWaypointSnapshot[] waypoints, bool inPlace = false)
         {
             if (original == Entity.Null) return;
             m_Pending.Add(new Request
             {
                 Original = original,
                 Prefab = prefab,
-                Position = firstWaypointPos,
+                Position = waypoints[0].Position, Waypoints = waypoints, InPlace = inPlace,
+                Candidate = inPlace ? original : Entity.Null,
                 IsRoute = true,
                 SubmittedFrame = UnityEngine.Time.frameCount,
             });
@@ -96,7 +103,7 @@ namespace UndoLastAction
                     bool seedMatch = (request.IsArea || request.IsRoute)
                         ? (request.IsRoute || !hasSeed || request.Seed == seed)
                         : (hasSeed && request.Seed == seed);
-                    if (request.Prefab != prefab || !seedMatch || request.Original == entity ||
+                    if (request.InPlace || request.Prefab != prefab || !seedMatch || request.Original == entity ||
                         frame < request.SubmittedFrame || frame > request.SubmittedFrame + ObservationFrames ||
                         !MatchesGeometry(manager, entity, request)) continue;
                     if (match != null)
@@ -114,8 +121,11 @@ namespace UndoLastAction
             {
                 Request request = m_Pending[i];
                 if (frame < request.SubmittedFrame + ObservationFrames) continue;
-                if (!request.Ambiguous && request.Candidate != Entity.Null &&
-                    manager.Exists(request.Candidate) && !manager.HasComponent<Deleted>(request.Candidate))
+                string issue = CheckTarget(manager, request);
+                // A building and its road may settle on different frames or in reverse order.
+                if (issue == "entrance" && frame < request.SubmittedFrame + 12) continue;
+                Report(request, issue);
+                if (issue == null && !request.InPlace)
                 {
                     m_Remaps[request.Original] = (request.Candidate, request.Prefab);
                     if (request.AreaPolicies != null && request.AreaPolicies.Length > 0)
@@ -161,6 +171,7 @@ namespace UndoLastAction
         {
             m_Pending.Clear();
             m_Remaps.Clear();
+            BeginVerification(null);
         }
 
         private static bool MatchesGeometry(EntityManager manager, Entity entity, Request request)

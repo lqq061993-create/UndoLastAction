@@ -34,6 +34,7 @@ export interface UndoUiState {
     busy: boolean;
     notice: string;
     finishedNotice: string;
+    verification: string;
     canUndo: boolean;
     inProgress: boolean;
     nextCount: number;
@@ -76,6 +77,8 @@ export function renderRichTooltip(title: string, desc: string): JSX.Element {
 }
 
 const UNDO_NOTICE_FALLBACKS: Record<string, string> = {
+    RestoreChecking: "Checking rebuilt assets…",
+    RestoreReview: "Check these objects in the city before continuing.",
     UndoGeometryOnly: "Undo rebuilds geometry, not households or simulation state.",
     UndoBarrierTimeout: "Undo paused while waiting for the game to commit deletion. Resume to check again.",
     UndoUnavailable: "Undo is unavailable for this game build.",
@@ -87,12 +90,12 @@ const UNDO_NOTICE_FALLBACKS: Record<string, string> = {
     UndoStalled:
         "Creation requests submitted, but some attached objects were skipped after waiting too long for parent buildings and remain unbuilt. Reload your save to recover; actual rebuilding is not verified.",
     UndoSubmitted:
-        "All creation requests have been submitted. Whether the game rebuilds them depends on simulation and is not verified.",
+        "Requests submitted. Check access and service in the city.",
     UndoSubmittedPartial:
-        "Creation requests submitted with omissions (some items were skipped or not recorded). Whether the game rebuilds them depends on simulation and is not verified.",
+        "Requests submitted with omissions. Check the city.",
     UndoTempConflict: "Restore stopped because the preview could not be isolated. Close other tools and check the city and history before retrying.",
     UndoStopped: "Undo stopped. The remaining items were not submitted for rebuild.",
-    RedoSubmitted: "Redo completed: changes have been re-applied.",
+    RedoSubmitted: "Redo requests submitted.",
     RedoSubmittedPartial: "Redo completed with omissions (some items were skipped).",
     RedoStopped: "Redo stopped. Remaining items were not re-applied.",
 };
@@ -108,6 +111,23 @@ export function formatUndoFinishedSummary(
                 .replace("{0}", String(undo.finishedRestoredCount))
                 .replace("{1}", String(undo.finishedTotalCount))
         );
+        if (undo.verification) {
+            const [found, uncertain, pending, omitted, issue, id, ordinal] = undo.verification.split("|");
+            finishedParts.push(t("UndoLastAction.VerifyCounts", "Matched {0} · Unconfirmed {1} · Checking {2}")
+                .replace("{0}", found).replace("{1}", uncertain).replace("{2}", pending));
+            if (Number(omitted)) finishedParts.push(t("UndoLastAction.OmittedStops", "Skipped stops {0}").replace("{0}", omitted));
+            if (issue) {
+                const labels: Record<string, string> = {
+                    junction: "Road #{0} · endpoint connection",
+                    entrance: "Building #{0} · road entrance",
+                    stop: "Route #{0} · stop {1}",
+                    owner: "Object #{0} · owner or attachment",
+                    ambiguous: "Object #{0} · multiple matches",
+                    identity: "Object #{0} · missing or changed",
+                };
+                finishedParts.push(t("UndoLastAction.Verify_" + issue, labels[issue]).replace("{0}", id).replace("{1}", ordinal));
+            }
+        }
         if (undo.finishedNotice === "UndoStopped") {
             const remainingNotRebuilt = Math.max(
                 0,

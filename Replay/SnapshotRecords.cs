@@ -165,6 +165,7 @@ namespace UndoLastAction
             public UndoAttachedRef AttachedInfo;
             public bool HasOwnerSubBuffer;
             public Entity OriginalRoadEdge;
+            public Entity RoadPrefab;
             public int Seed;
             public bool HasColorVariation;
             public byte ColorVariationNumber;

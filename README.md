@@ -4,18 +4,20 @@
 
 # 撤回上一步（测试版） · Undo Last Action (Beta)
 
-**《城市：天际线 II》（*Cities: Skylines II*）独立全局撤回与重做模组 · v0.1.1**<br>
+**《城市：天际线 II》（*Cities: Skylines II*）独立全局撤回与重做模组 · v0.1.2**<br>
 **纯 ECS 架构 · 零 Harmony 注入 · 原生工具回放**
 
 [Paradox Mods 页面 (ID: 171545)](https://mods.paradoxplaza.com/mods/171545/Windows) · [论坛讨论与反馈](https://forum.paradoxplaza.com/forum/threads/undo-last-action-beta-0-1-feedback.1954926/) · [English Documentation](README.en.md)
 
 </div>
 
-## 0.1.1 测试版
+## 0.1.2 开发版源码
 
-[GitHub 测试包](https://github.com/lqq061993-create/UndoLastAction/releases/tag/v0.1.1) · [本次修复、实机验收和下一步计划](NEXT.md)
+[上一版 0.1.1 测试包](https://github.com/lqq061993-create/UndoLastAction/releases/tag/v0.1.1) · [本次修复、实机验收和下一步计划](NEXT.md)
 
-多步撤回会按第一次确认的历史顺序执行。途中重复按快捷键不会多撤，首次执行前停止会保留原记录。列表最多显示 20 条。配合 [一次删除多个资产](https://github.com/lqq061993-create/bulk-delete-city2-test) 使用时，建议两个模组都更新到 0.1.1。
+回放后会显示已提交、已找到和无法确认的数量。入口道路、路口连接或线路站点有问题时，提示会标出对象编号。联用 [一次删除多个资产](https://github.com/lqq061993-create/bulk-delete-city2-test) 时，两端本地日志可按同一操作编号核对。
+
+0.1.2 已完成离线模拟和界面打包，仍需用游戏程序集构建并在存档副本中验证。上方 ZIP 对应 0.1.1。
 
 恢复建筑或线路时请先结束其他工具的预览。游戏把多个工具的预览混在一起时，模组会停止恢复并提示核对。已提交的部分可能已生效。请用存档副本测试。
 
@@ -29,7 +31,7 @@
 >
 > **2. AI 协作制作声明与测试版风险提示**  
 > 本模组的 C# 逻辑、React/Cohtml 界面、自动化测试脚本、封面预览图与文档均由 **AI（Gemini / GPT）协作制作**。  
-> 当前为 **v0.1.1 测试版**，使用前请务必**备份重要城市存档**。静态资产撤回以向游戏原生管线提交重建请求为准，**不还原住户、就业、资金、车辆与市民等动态模拟状态**；关键节点回溯请以游戏读档为准。
+> 当前为 **v0.1.2 开发版源码**，使用前请务必**备份重要城市存档**。静态资产撤回以向游戏原生管线提交重建请求为准，**不还原住户、就业、资金、车辆与市民等动态模拟状态**；关键节点回溯请以游戏读档为准。
 
 ---
 
@@ -93,7 +95,7 @@
 环境要求：Windows、PowerShell 7 (`pwsh`)、.NET SDK、Node.js（编译 React/Cohtml HUD）与本机 *Cities: Skylines II*（`1.7.0f1`）安装目录。
 
 ```powershell
-# 一键全量发布门禁：C# 编译 -> React HUD 打包 -> Cecil 四组符号与零 Harmony 校验 -> 策略断言 + 104 个离线 ECS 仿真场景 -> 哈希一致性校验
+# 一键全量发布门禁：C# 编译 -> React HUD 打包 -> Cecil 四组符号与零 Harmony 校验 -> 策略断言 + 107 个离线 ECS 仿真场景 -> 哈希一致性校验
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\release_check.ps1 -GameInstallDir "D:\Steam\steamapps\common\Cities Skylines II"
 
 # 部署到本地 Mods 目录（运行前请关闭游戏）
